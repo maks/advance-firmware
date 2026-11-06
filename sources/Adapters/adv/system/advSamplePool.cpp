@@ -12,6 +12,7 @@
 
 #include "advSamplePool.h"
 #include "SamplePoolStorage.h"
+#include "boardRevision.h"
 #include <cstring>
 #include <utility>
 
@@ -45,7 +46,11 @@ uint32_t alignStreamingSize(uint32_t size) {
 }
 } // namespace
 
-advSamplePool::advSamplePool() : SamplePool() {}
+advSamplePool::advSamplePool() : SamplePool() {
+  // Store 1 is on physical SDRAM bank 2; store 2 is on bank 1. Preserve the
+  // linker layout and disable allocation from the unpopulated chip.
+  storeLimit1_ = advReadBoardRevision() >= 2 ? 0U : STORE1_SIZE;
+}
 
 void advSamplePool::Reset() {
   count_ = 0;
@@ -58,7 +63,7 @@ void advSamplePool::Reset() {
   // Reset flash erase and write pointers when we close project
   writeOffset1_ = 0;
   writeOffset2_ = 0;
-  storeLimit1_ = STORE1_SIZE;
+  storeLimit1_ = advReadBoardRevision() >= 2 ? 0U : STORE1_SIZE;
   storeLimit2_ = STORE2_SIZE;
   for (auto &reservation : streamingReservations) {
     reservation = {};
@@ -198,21 +203,14 @@ bool advSamplePool::Load(WavFile &wave) {
   const uint32_t available2 =
       AdvanceSampleStorage::GetAvailableCapacity(writeOffset2_, storeLimit2_);
 
-  if (fileSize <= available1 && fileSize <= available2) {
-    // fits both
-    if (available1 < available2) {
-      writeOffset = &writeOffset1_;
-      sampleStore = sampleStore1;
-    } else {
-      writeOffset = &writeOffset2_;
-      sampleStore = sampleStore2;
-    }
-  }
-  // Only one of them can potentially fit the sample
-  else if (fileSize <= available1) {
+  const auto store = AdvanceSampleStorage::SelectStore(
+      writeOffset1_, storeLimit1_, writeOffset2_, storeLimit2_, fileSize);
+  // Only one of them can potentially fit the sample, or use the smaller free
+  // region when the sample fits both.
+  if (store == AdvanceSampleStorage::Store::First) {
     writeOffset = &writeOffset1_;
     sampleStore = sampleStore1;
-  } else if (fileSize <= available2) {
+  } else if (store == AdvanceSampleStorage::Store::Second) {
     writeOffset = &writeOffset2_;
     sampleStore = sampleStore2;
   } else {

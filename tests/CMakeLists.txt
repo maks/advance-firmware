@@ -25,6 +25,7 @@ set(BRAIDS_SOURCES
 )
 
 add_executable(picoTracker_tests
+  board_revision_tests.cpp
   text_highlight_tests.cpp
   remote_ui_protocol_tests.cpp
   ../sources/System/RemoteUI/RemoteUIProtocol.cpp

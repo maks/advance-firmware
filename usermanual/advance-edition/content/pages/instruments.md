@@ -233,7 +233,7 @@ The status bar at the bottom of the screen shows additional information about th
 - Sample memory required after import in bytes
 - Available project sample storage size in bytes
 
-If the selected sample cannot fit in either sample memory area, the status line
+If the selected sample cannot fit in an available sample memory area, the status line
 is shown in a warning color.
 
 ### Basic Controls
