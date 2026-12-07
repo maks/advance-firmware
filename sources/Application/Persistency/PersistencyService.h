@@ -55,11 +55,12 @@ public:
   ExportInstrument(I_Instrument *instrument,
                    etl::string<MAX_INSTRUMENT_NAME_LENGTH> name,
                    bool overwrite = false);
-  PersistencyResult ImportInstrument(I_Instrument *instrument,
-                                     const char *name);
+  PersistencyResult ImportInstrument(I_Instrument *instrument, const char *name,
+                                     const char *projectName = nullptr);
   InstrumentType DetectInstrumentType(const char *name);
 
 private:
+  bool CopyStreamSamples_(const char *oldProjectPath, const char *projectName);
   PersistencyResult CreateProjectDirs_(const char *projectName);
   void CreatePath(etl::istring &path,
                   const etl::ivector<const char *> &segments);

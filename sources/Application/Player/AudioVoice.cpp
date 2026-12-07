@@ -414,6 +414,10 @@ bool AudioVoice::ProcessCommand(TrackerCommand command, ushort value) {
     return false;
   }
 
+  if (source_->GetType() == IT_SD_SAMPLER) {
+    return false;
+  }
+
   if (processPitchCommand(command, value)) {
     return true;
   }
@@ -655,7 +659,7 @@ void AudioVoice::ReleaseInstrument() {
   // Legacy sample instruments are a deliberate exception: they still flow
   // through AudioVoice ownership on the channel, but they do not use the voice
   // envelope/FX pipeline and should stop immediately on release.
-  if (source_->GetType() == IT_SAMPLE) {
+  if (source_->GetType() == IT_SAMPLE || source_->GetType() == IT_SD_SAMPLER) {
     StopInstrument();
     return;
   }
@@ -798,7 +802,7 @@ bool AudioVoice::Render(AudioSample *buffer, int samplecount, bool updateTick) {
 
   // Legacy sample instruments are a deliberate exception: render only the
   // instrument source here and skip the AudioVoice profiler/processing chain.
-  if (source_->GetType() == IT_SAMPLE) {
+  if (source_->GetType() == IT_SAMPLE || source_->GetType() == IT_SD_SAMPLER) {
     return source_->Render(channel_, buffer, samplecount, updateTick);
   }
 

@@ -890,6 +890,7 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
   Mixer::GetInstance()->Clear();
 
   SamplePool *pool = SamplePool::GetInstance();
+  project_.GetInstrumentBank()->Reset();
   pool->Reset();
 
   project_.Load(projectName);
@@ -910,6 +911,7 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
   bool succeeded = (persist->Load(projectName) == PERSIST_LOADED);
   if (!succeeded) {
     Trace::Error("Failed to load project '%s'", projectName);
+    project_.GetInstrumentBank()->Reset();
     pool->Reset();
     TableHolder::GetInstance()->Reset();
     return LoadProjectResult::LOAD_FAILED;
@@ -933,6 +935,7 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
   }
 
   project->GetInstrumentBank()->Init();
+  project->GetInstrumentBank()->ResolveStreamSamples(projectName_);
 
   WatchedVariable::Enable();
 
@@ -1006,7 +1009,7 @@ void AppWindow::CloseProject() {
 
   _closeProject = false;
   Player *player = Player::GetInstance();
-  player->Stop();
+  player->Kill();
   player->RemoveObserver(*this);
 
   // Release view-specific state before resetting the project resources.
@@ -1014,6 +1017,7 @@ void AppWindow::CloseProject() {
     _currentView->LooseFocus();
 
   SamplePool *pool = SamplePool::GetInstance();
+  project_.GetInstrumentBank()->Reset();
   pool->Reset();
 
   TableHolder::GetInstance()->Reset();
@@ -1240,6 +1244,8 @@ void AppWindow::AnimationUpdate() {
 
   if (sdCardMissing_ && !sdCardMessageShown_) {
     if (_currentView) {
+      Player::GetInstance()->Kill();
+      project_.GetInstrumentBank()->DetachStreamSamples();
       FullScreenBox *mb =
           FullScreenBox::Create(*_currentView, &g_sdCardMissingBitmap);
       _currentView->DoModal(mb);
@@ -1253,6 +1259,9 @@ void AppWindow::AnimationUpdate() {
       _currentView->DismissModal();
     }
     sdCardMessageShown_ = false;
+    if (*projectName_) {
+      project_.GetInstrumentBank()->ResolveStreamSamples(projectName_);
+    }
     SetDirty();
   }
 

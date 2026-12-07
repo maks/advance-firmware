@@ -30,7 +30,9 @@
 #include "Application/Instruments/InstrumentBank.h"
 #include "Application/Persistency/PersistencyService.h"
 #include "System/FileSystem/FakeFileSystem.h"
+#include "TestStreamingSamplePool.h"
 #include <cstring>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -189,4 +191,68 @@ TEST_CASE("Purging a lower-indexed sample preserves instrument trim points") {
         kCustomStart);
   CHECK(inst->FindVariable(FourCC::SampleSourceInstrumentLoopStart)->GetInt() ==
         kCustomLoopStart);
+}
+
+TEST_CASE("SD Sampler exports and imports its companion WAV and settings") {
+  TestStreamingSamplePool pool;
+  PoolGuard pg(&pool);
+  FakeFileSystem fs;
+  FsGuard fg(&fs);
+  fs.AddDirectory("/instruments");
+  fs.AddDirectory("/projects");
+  fs.AddDirectory("/projects/Source");
+  fs.AddDirectory("/projects/Source/stream-samples");
+  fs.AddDirectory("/projects/Target");
+  const char *sourcePath = "/projects/Source/stream-samples/Original.wav";
+  fs.AddFile(sourcePath);
+  auto source = fs.Open(sourcePath, "w");
+  REQUIRE(source);
+  REQUIRE(WavHeaderWriter::WriteHeader(source.get(), 44100, 1, 16));
+  const int16_t pcm[] = {6000, 12000, -4000, 0};
+  REQUIRE(source->Write(pcm, sizeof(int16_t), 4) == sizeof(pcm));
+  REQUIRE(WavHeaderWriter::UpdateFileSize(source.get(), 4, 1, 2));
+  source.reset();
+
+  SDSamplerInstrument outgoing;
+  outgoing.SetAssetReference("Original.wav");
+  outgoing.FindVariable(FourCC::SampleInstrumentStart)->SetInt(1, false);
+  outgoing.FindVariable(FourCC::SampleInstrumentEnd)->SetInt(4, false);
+  REQUIRE(outgoing.ResolveAsset("Source"));
+
+  PersistencyService *persist = PersistencyService::GetInstance();
+  REQUIRE(persist->ExportInstrument(&outgoing, "Portable") == PERSIST_SAVED);
+  REQUIRE(persist->DetectInstrumentType("/instruments/Portable.pti") ==
+          IT_SD_SAMPLER);
+  CHECK(fs.exists("/instruments/Portable.wav"));
+
+  auto bank = std::make_unique<InstrumentBank>();
+  REQUIRE(bank->GetNextAndAssignID(IT_SD_SAMPLER, 0) == 0);
+  bank->GetInstrument(0)->CloneFrom(outgoing);
+  auto project = fs.Open("/bank.xml", "w");
+  REQUIRE(project);
+  tinyxml2::XMLPrinter printer(project.get());
+  printer.OpenElement("BANK");
+  bank->SaveContent(&printer);
+  printer.CloseElement();
+  project.reset();
+  PersistencyDocument doc;
+  REQUIRE(doc.Load("/bank.xml"));
+  REQUIRE(doc.FirstChild());
+  auto restored = std::make_unique<InstrumentBank>();
+  restored->RestoreContent(&doc);
+  REQUIRE_FALSE(doc.HadError());
+  restored->ResolveStreamSamples("Source");
+  auto *restoredInstrument = restored->GetInstrument(0);
+  REQUIRE(restoredInstrument->GetType() == IT_SD_SAMPLER);
+  CHECK(restoredInstrument->IsInitialized());
+  CHECK(restoredInstrument->FindVariable(FourCC::SampleInstrumentStart)
+            ->GetInt() == 1);
+
+  SDSamplerInstrument incoming;
+  REQUIRE(persist->ImportInstrument(&incoming, "/instruments/Portable.pti",
+                                    "Target") == PERSIST_LOADED);
+  CHECK(fs.exists("/projects/Target/stream-samples/Portable.wav"));
+  CHECK(incoming.FindVariable(FourCC::SampleInstrumentStart)->GetInt() == 1);
+  CHECK(incoming.FindVariable(FourCC::SampleInstrumentEnd)->GetInt() == 4);
+  CHECK(incoming.GetFrameCount() == 4);
 }

@@ -363,3 +363,55 @@ TEST_CASE("ReadHeader rejects data chunk beyond EOF") {
   REQUIRE_FALSE(result.has_value());
   CHECK(result.error() == INVALID_HEADER);
 }
+
+TEST_CASE("ReadHeader rejects truncated PCM even within declared RIFF bounds") {
+  BoundaryTestEnvironment env;
+  SetImportResampler(0);
+  ByteWriter wav = BuildPcmWav(2, 44100, 16, 8);
+
+  TestFile file(wav.data, wav.size - 4);
+  auto result = WavHeaderWriter::ReadHeader(&file);
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error() == INVALID_HEADER);
+}
+
+TEST_CASE("ReadHeader rejects a data chunk whose padded size wraps uint32") {
+  BoundaryTestEnvironment env;
+  SetImportResampler(0);
+  ByteWriter wav = BuildPcmWav(2, 44100, 16, 8);
+  const uint32_t dataSize = UINT32_MAX;
+  std::memcpy(wav.data + 40, &dataSize, sizeof(dataSize));
+
+  TestFile file(wav.data, wav.size);
+  auto result = WavHeaderWriter::ReadHeader(&file);
+  REQUIRE_FALSE(result.has_value());
+  CHECK(result.error() == INVALID_HEADER);
+}
+
+TEST_CASE("Stream WAV descriptor validates canonical PCM and frame ranges") {
+  BoundaryTestEnvironment env;
+  SetImportResampler(0);
+  ByteWriter wav = BuildPcmWav(2, 44100, 16, 12);
+  TestFile file(wav.data, wav.size);
+
+  const auto stream = StreamWavDescriptor::Read(&file);
+  REQUIRE(stream.has_value());
+  CHECK(stream->sampleRate == 44100);
+  CHECK(stream->frameCount == 3);
+  CHECK(stream->channels == 2);
+  uint32_t offset = 0;
+  uint32_t bytes = 0;
+  CHECK(stream->GetReadRange(1, 2, offset, bytes));
+  CHECK(offset == stream->dataOffset + 4);
+  CHECK(bytes == 8);
+  CHECK_FALSE(stream->GetReadRange(1, 3, offset, bytes));
+  CHECK_FALSE(stream->GetReadRange(UINT32_MAX, 1, offset, bytes));
+
+  ByteWriter partial = BuildPcmWav(2, 44100, 16, 10);
+  TestFile partialFile(partial.data, partial.size);
+  CHECK_FALSE(StreamWavDescriptor::Read(&partialFile).has_value());
+
+  ByteWriter pcm24 = BuildPcmWav(2, 44100, 24, 12);
+  TestFile pcm24File(pcm24.data, pcm24.size);
+  CHECK_FALSE(StreamWavDescriptor::Read(&pcm24File).has_value());
+}

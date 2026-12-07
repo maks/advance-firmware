@@ -117,6 +117,7 @@ add_executable(picoTracker_tests
   ../sources/Application/Instruments/NoneInstrument.cpp
   ../sources/Application/Instruments/SRPUpdaters.cpp
   ../sources/Application/Instruments/SampleInstrument.cpp
+  ../sources/Application/Instruments/SDSamplerInstrument.cpp
   ../sources/Application/Instruments/SampleSourceInstrument.cpp
   ../sources/Application/Instruments/SamplePool.cpp
   ../sources/Application/Instruments/SampleVariable.cpp
@@ -281,6 +282,7 @@ target_compile_definitions(picoTracker_boundary_tests PRIVATE
 add_executable(picoTracker_instr_import_e2e_tests
   test_main.cpp
   instrument_import_e2e_tests.cpp
+  stubs/TestStreamingSamplePool.cpp
   stubs/application_link_stubs.cpp
   stubs/nanoprintf_impl.c
   stubs/System/FileSystem/FakeFileSystem.cpp
@@ -296,6 +298,7 @@ add_executable(picoTracker_instr_import_e2e_tests
   ../sources/Application/Instruments/NoneInstrument.cpp
   ../sources/Application/Instruments/SRPUpdaters.cpp
   ../sources/Application/Instruments/SampleInstrument.cpp
+  ../sources/Application/Instruments/SDSamplerInstrument.cpp
   ../sources/Application/Instruments/SampleSourceInstrument.cpp
   ../sources/Application/Instruments/SamplePool.cpp
   ../sources/Application/Instruments/SampleVariable.cpp

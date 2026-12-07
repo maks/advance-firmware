@@ -80,7 +80,10 @@ void StreamWorker(void *) {
     }
     if (request.bytes_ == 0) {
       for (auto &entry : cache) {
-        entry.file_.reset();
+        if (!request.path_[0] ||
+            std::strcmp(entry.path_.data(), request.path_) == 0) {
+          entry.file_.reset();
+        }
       }
       complete(request, 2);
       continue;
@@ -120,12 +123,13 @@ void StreamWorker(void *) {
       complete(request, 3);
       continue;
     }
-    if (file->Tell() != static_cast<long>(request.offset_)) {
+    bool success = true;
+    if (file->Tell64() != request.offset_) {
       StreamingPerfScope seekPerf(streamingPerf.streamSeek);
-      file->Seek(static_cast<long>(request.offset_), SEEK_SET);
+      success = file->Seek64(request.offset_, SEEK_SET);
     }
-    bool success = file->Tell() == static_cast<long>(request.offset_) &&
-                   file->Error() == 0;
+    success =
+        success && file->Tell64() == request.offset_ && file->Error() == 0;
     if (success) {
       StreamingPerfScope readPerf(streamingPerf.streamDataRead);
       const int32_t bytesRead =
@@ -203,15 +207,20 @@ void SampleStreamService::Wait(std::atomic<uint16_t> &pending) {
   }
 }
 
-void SampleStreamService::Release(std::atomic<uint16_t> &pending) {
+void SampleStreamService::Release(std::atomic<uint16_t> &pending,
+                                  const char *path) {
   Wait(pending);
-  if (requestQueue == nullptr) {
+  if (requestQueue == nullptr ||
+      (path && std::strlen(path) >= PFILENAME_SIZE)) {
     return;
   }
   std::atomic<uint8_t> state{0};
   StreamRequest request{};
   request.state_ = &state;
   request.pending_ = &pending;
+  if (path) {
+    std::strcpy(request.path_, path);
+  }
   pending.fetch_add(1, std::memory_order_relaxed);
   xQueueSend(requestQueue, &request, portMAX_DELAY);
   Wait(pending);
@@ -233,8 +242,9 @@ bool SampleStreamService::Read(const char *path, uint32_t offset,
     pending.fetch_sub(1, std::memory_order_release);
     return false;
   }
-  file->Seek(static_cast<long>(offset), SEEK_SET);
-  const int bytesRead = file->Read(destination, bytes);
+  const bool positioned =
+      file->Seek64(offset, SEEK_SET) && file->Tell64() == offset;
+  const int32_t bytesRead = positioned ? file->Read(destination, bytes) : -1;
   if (bytesRead < 0 || static_cast<uint32_t>(bytesRead) != bytes) {
     state.store(3, std::memory_order_release);
     pending.fetch_sub(1, std::memory_order_release);
@@ -249,7 +259,8 @@ void SampleStreamService::Wait(std::atomic<uint16_t> &pending) {
   (void)pending;
 }
 
-void SampleStreamService::Release(std::atomic<uint16_t> &pending) {
+void SampleStreamService::Release(std::atomic<uint16_t> &pending,
+                                  const char *path) {
   Wait(pending);
 }
 

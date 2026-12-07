@@ -380,6 +380,7 @@ struct FourCC {
     FM6InstrumentTable,
     FM6InstrumentTableAutomation,
     ActionShowFM6Presets,
+    ActionStreamSampleBrowse,
     // FM6 patch storage: one hex-encoded slice of the packed DX7 voice
     // record per operator plus one for the global block. The operator IDs
     // are contiguous so they can be computed as FM6InstrumentOp1Params +

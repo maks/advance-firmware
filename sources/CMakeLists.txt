@@ -15,6 +15,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compile_commands.json")
 option(ENABLE_LOGGING "Enable Trace logging" OFF)
 option(ENABLE_PROFILING "Enable profiling" OFF)
 option(WASM "Build for WebAssembly (browser)" OFF)
+option(ENABLE_SD_SAMPLER_TEST_SELECTION "Show SD Sampler in Advance qualification builds" OFF)
 
 if(WASM)
   project(picoTrackerWasm LANGUAGES C CXX)
@@ -42,6 +43,9 @@ add_compile_options(
 
 message("picoTracker Advance Build")
 add_definitions(-DADV)
+if(ENABLE_SD_SAMPLER_TEST_SELECTION)
+  add_compile_definitions(ENABLE_SD_SAMPLER_TEST_SELECTION)
+endif()
   
 # Enable basic control REPL over serial port on non-Release ADV builds.
 if(CMAKE_BUILD_TYPE STREQUAL "Release")

@@ -22,6 +22,7 @@
 #include "SampleVariable.h"
 #include "Services/Audio/Audio.h"
 #include "System/Console/Trace.h"
+#include "System/Profiler/StreamingPerf.h"
 #include "System/io/Status.h"
 #include <assert.h>
 
@@ -363,6 +364,12 @@ void SampleInstrument::OnStart() { tableState_.Reset(); };
 
 bool SampleInstrument::Start(int channel, unsigned char midinote,
                              InstrumentStartMode mode) {
+  return StartWithBounds(channel, midinote, mode, nullptr);
+}
+
+bool SampleInstrument::StartWithBounds(int32_t channel, uint8_t midinote,
+                                       InstrumentStartMode mode,
+                                       const PlaybackBounds *bounds) {
   // Look if we're dirty & need to update this instrument's data
 
   if (dirty_) {
@@ -379,6 +386,8 @@ bool SampleInstrument::Start(int channel, unsigned char midinote,
   renderParams *rp = renderParams_ + channel;
   const bool resumePosition =
       mode == InstrumentStartMode::TiedNote && !rp->finished_;
+  const bool keepBounds = bounds && resumePosition;
+  const bool previousDirection = rp->reverse_;
 
   rp->midiNote_ = midinote;
 
@@ -391,9 +400,10 @@ bool SampleInstrument::Start(int channel, unsigned char midinote,
   // to alter with commands
 
   rp->sampleBuffer_ = source_->GetSampleBuffer(rp->midiNote_);
-  if (rp->sampleBuffer_ == 0) {
+  if (rp->sampleBuffer_ == 0 && GetType() != IT_SD_SAMPLER) {
     return false;
   };
+  const bool streaming = rp->sampleBuffer_ == nullptr;
   rp->channelCount_ = source_->GetChannelCount(rp->midiNote_);
   int sampleSize = source_->GetSize(rp->midiNote_);
   rp->sampleFrameCount_ = sampleSize;
@@ -407,8 +417,10 @@ bool SampleInstrument::Start(int channel, unsigned char midinote,
   rp->pan_ = rp->basePan_ = i2fp(pan_.GetInt());
 
   if (!source_->IsMulti()) {
-    rp->rendLoopStart_ = loopStart_.GetInt();
-    rp->rendLoopEnd_ = loopEnd_.GetInt();
+    if (!keepBounds) {
+      rp->rendLoopStart_ = bounds ? bounds->loopStart : loopStart_.GetInt();
+      rp->rendLoopEnd_ = bounds ? bounds->end : loopEnd_.GetInt();
+    }
   } else {
     long start = source_->GetLoopStart(rp->midiNote_);
     if (start > 0) {
@@ -469,12 +481,20 @@ bool SampleInstrument::Start(int channel, unsigned char midinote,
     // if instrument sampled below 44.1Khz, should
     // travel slower in sample
 
-    rp->rendFirst_ = start_.GetInt();
+    if (!keepBounds) {
+      rp->rendFirst_ = bounds ? bounds->first : start_.GetInt();
+    }
     if (!resumePosition) {
       rp->position_ = float(rp->rendFirst_);
+      rp->streamFrame_ = rp->rendFirst_;
+      rp->streamFraction_ = 0;
+      rp->streamLastLeft_ = 0;
+      rp->streamLastRight_ = 0;
     }
     rp->baseSpeed_ = fl2fp(source_->GetSampleRate(rp->midiNote_) / driverRate);
-    rp->reverse_ = (rp->rendLoopEnd_ < rp->position_);
+    rp->reverse_ = keepBounds  ? previousDirection
+                   : streaming ? rp->rendLoopEnd_ < rp->streamFrame_
+                               : rp->rendLoopEnd_ < rp->position_;
 
     break;
 
@@ -683,10 +703,16 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
           int ticks = rp->retrigOffset_ - rp->retrigLoop_;
           long offset =
               long(ticks * SyncMaster::GetInstance()->GetTickSampleCount());
-          rp->position_ += offset * fp2fl(rp->speed_);
-          if (rp->position_ < 0) {
-            rp->position_ = 0;
-          };
+          if (rp->sampleBuffer_) {
+            rp->position_ += offset * fp2fl(rp->speed_);
+            if (rp->position_ < 0) {
+              rp->position_ = 0;
+            }
+          } else {
+            rp->streamFrame_ = rp->rendFirst_;
+            rp->streamFraction_ = 0;
+            rp->reverse_ = rp->rendLoopEnd_ < rp->streamFrame_;
+          }
           rp->retrigCount_ = rp->retrigLoop_;
         }
         rp->retrigCount_--;
@@ -710,7 +736,7 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
 
     // downsample
 
-    int downsmpl = rp->downsample_;
+    int downsmpl = rp->sampleBuffer_ ? rp->downsample_ : 0;
     unsigned int dsMask = 0xFFFFFFFF << downsmpl;
 
     // Loop mode
@@ -733,10 +759,8 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
       return false;
     }
 
-    const uintptr_t sampleFirstAddress = reinterpret_cast<uintptr_t>(wavbuf);
-    const uintptr_t sampleLastFrameAddress =
-        sampleFirstAddress + static_cast<uintptr_t>(rp->sampleFrameCount_ - 1) *
-                                 static_cast<uintptr_t>(2 * channelCount);
+    const int32_t lastFrame = rp->sampleFrameCount_ - 1;
+    const auto *pcm = reinterpret_cast<const int16_t *>(wavbuf);
 
     int count = size; // number of samples to treat
 
@@ -757,13 +781,10 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
 
     // Get pan multiplicators, and take volume into account
 
-    int n = int(rp->position_);
-    short *input = (short *)(wavbuf + 2 * channelCount *
-                                          n); // input is the current
-                                              // sample to the left of position
-
-    fixed fpPos = fl2fp(rp->position_ - n); // fpPos is current pos from input
-    fixed fpSpeed = rp->speed_;             // speed in fixed
+    int32_t input =
+        pcm ? static_cast<int32_t>(rp->position_) : rp->streamFrame_;
+    fixed fpPos = pcm ? fl2fp(rp->position_ - input) : rp->streamFraction_;
+    fixed fpSpeed = rp->speed_; // speed in fixed
     if (rp->reverse_) {
       fpSpeed = -rp->speed_;
     }
@@ -772,14 +793,8 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
     s2 = 0;
     t2 = 0;
 
-    short *loopPosition =
-        (short *)(wavbuf + rp->rendLoopStart_ * 2 * channelCount);
-    short *lastSample =
-        (short *)(wavbuf + (rp->rendLoopEnd_ - 1) * 2 * channelCount);
-
-    if (/*(loopMode==SILM_OSCFINE)||*/ (rp->reverse_)) {
-      lastSample = (short *)(wavbuf + rp->rendLoopEnd_ * 2 * channelCount);
-    }
+    const int32_t loopPosition = rp->rendLoopStart_;
+    const int32_t lastSample = rp->rendLoopEnd_ - (rp->reverse_ ? 0 : 1);
 
     fixed zerofive = fl2fp(0.5f);
 
@@ -801,8 +816,21 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
     fixed *fltDelayPtr = 0;
     fixed *fltHeightPtr = 0;
 
-    short *dsBasePtr = ((short *)wavbuf) + rp->rendFirst_ * channelCount;
+    const int32_t downsampleBase = rp->rendFirst_;
 
+    const auto fadeStream = [&] {
+      constexpr int32_t rampFrames = 32;
+      const int32_t frames = std::min(static_cast<int32_t>(count), rampFrames);
+      for (int32_t i = 0; i < frames; ++i) {
+        const AudioSample gain =
+            static_cast<AudioSample>(rampFrames - i - 1) / rampFrames;
+        *result++ = rp->streamLastLeft_ * gain;
+        *result++ = rp->streamLastRight_ * gain;
+      }
+      *rpFinished = true;
+    };
+
+    PcmSpan span;
     while (count > 0) {
 
       // look where we are, if we need to
@@ -951,33 +979,60 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
         // get input sample to interpolate from
         // s= left channel
         // t= right channel
-        short *i1 = input;
-        if (dsMask != 0xFFFFFFFF) {
-          if (useDirtyDownsampling_) {
-            i1 = (short *)(((uintptr_t)input) & dsMask);
+        const int16_t *i1;
+        const int16_t *i2;
+        if (dsMask != UINT32_MAX && useDirtyDownsampling_) {
+          const uintptr_t base = reinterpret_cast<uintptr_t>(pcm);
+          const uintptr_t frameBytes = channelCount * sizeof(int16_t);
+          const uintptr_t address = (base + input * frameBytes) & dsMask;
+          const uintptr_t last = base + lastFrame * frameBytes;
+          const uintptr_t first = std::clamp(address, base, last);
+          i1 = reinterpret_cast<const int16_t *>(first);
+          i2 = reinterpret_cast<const int16_t *>(
+              std::min(first + frameBytes, last));
+        } else {
+          int32_t firstFrame = input;
+          if (dsMask != UINT32_MAX) {
+            const uint32_t distance = static_cast<uint32_t>(
+                std::max(int64_t{0}, int64_t{input} - downsampleBase));
+            firstFrame = downsampleBase + (distance & dsMask);
+          }
+          firstFrame = std::clamp(firstFrame, int32_t{0}, lastFrame);
+          const int32_t secondFrame = std::min(firstFrame + 1, lastFrame);
+          if (pcm) {
+            i1 = pcm + firstFrame * channelCount;
+            i2 = pcm + secondFrame * channelCount;
           } else {
-            // prevent input ever being lower mem address then dsBasePtr (sample
-            // start point) this can occur eg. if doing reverse playback and
-            // using RTG cmds
-            if (input < dsBasePtr) {
-              i1 = dsBasePtr;
+            const uint32_t first = static_cast<uint32_t>(firstFrame);
+            const uint32_t second = static_cast<uint32_t>(secondFrame);
+            if (!span.data || first < span.begin || first >= span.end) {
+              span = GetStreamSpan(channel, first, second, rpReverse);
+            }
+            if (!span.data) {
+#if defined(ADV)
+              streamingPerf.pageMisses = streamingPerf.pageMisses + 1;
+#endif
+              fadeStream();
+              break;
+            }
+            i1 = span.data + (first - span.begin) * channelCount;
+            if (second < span.end) {
+              i2 = span.data + (second - span.begin) * channelCount;
             } else {
-              unsigned int distance =
-                  (unsigned int)(input - dsBasePtr) / channelCount;
-              i1 = dsBasePtr + (distance & dsMask) * channelCount;
+              const PcmSpan next =
+                  GetStreamSpan(channel, second, first, rpReverse);
+              if (!next.data) {
+#if defined(ADV)
+                streamingPerf.interpolationMisses =
+                    streamingPerf.interpolationMisses + 1;
+#endif
+                fadeStream();
+                break;
+              }
+              i2 = next.data + (second - next.begin) * channelCount;
             }
           }
         }
-
-        uintptr_t i1Address = reinterpret_cast<uintptr_t>(i1);
-        i1Address =
-            std::clamp(i1Address, sampleFirstAddress, sampleLastFrameAddress);
-        i1 = reinterpret_cast<short *>(i1Address);
-
-        const uintptr_t nextFrameAddress =
-            i1Address + static_cast<uintptr_t>(2 * channelCount);
-        short *i2 = reinterpret_cast<short *>(
-            std::min(nextFrameAddress, sampleLastFrameAddress));
 
         if (filtering) {
           fltSpeedPtr = fltSpeed;
@@ -1077,13 +1132,17 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
 
         *result++ = static_cast<AudioSample>(fp2i(s2)) / kAudioPcmScale;
         *result++ = static_cast<AudioSample>(fp2i(t2)) / kAudioPcmScale;
+        if (!pcm) {
+          rp->streamLastLeft_ = result[-2];
+          rp->streamLastRight_ = result[-1];
+        }
 
         // Computes new pos for next input sample
         // fpPos is always relative to 'input' pointer
 
         fpPos = fp_add(fpPos, fpSpeed);
         int delta = fp2i(fpPos);
-        input += channelCount * delta;
+        input += delta;
         fpPos = fp_sub(fpPos, i2fp(delta));
         count--;
       }
@@ -1093,8 +1152,12 @@ bool SampleInstrument::Render(int channel, AudioSample *buffer, int size,
     rp->reverse_ = rpReverse;
 
     // Update final sample position
-    rp->position_ =
-        (((char *)input) - wavbuf) / (2 * channelCount) + fp2fl(fpPos);
+    if (pcm) {
+      rp->position_ = input + fp2fl(fpPos);
+    } else {
+      rp->streamFrame_ = input;
+      rp->streamFraction_ = fpPos;
+    }
 
     somethingToMix = true;
   }
@@ -1110,13 +1173,20 @@ bool SampleInstrument::GetPlaybackPosition(int channel,
   }
 
   const renderParams &rp = renderParams_[channel];
-  if (rp.finished_ || rp.sampleBuffer_ == nullptr) {
+  if (rp.finished_ ||
+      (rp.sampleBuffer_ == nullptr && rp.sampleFrameCount_ <= 0)) {
     return false;
   }
 
   int sampleSize = source_->GetSize(rp.midiNote_);
   if (sampleSize <= 0) {
     return false;
+  }
+
+  if (!rp.sampleBuffer_) {
+    position = static_cast<uint32_t>(std::clamp(
+        rp.streamFrame_, int32_t{0}, static_cast<int32_t>(sampleSize - 1)));
+    return true;
   }
 
   float samplePosition = rp.position_;

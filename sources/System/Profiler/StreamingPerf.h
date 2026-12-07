@@ -39,6 +39,8 @@ typedef struct {
   StreamingPerfMetric inputScanGap;
   StreamingPerfMetric inputQueueWait;
   StreamingPerfMetric inputDispatchLatency;
+  uint32_t sdSamplerColdStarts;
+  uint32_t sdSamplerReadFailures;
 } StreamingPerfCounters;
 #ifdef __cplusplus
 extern "C" {

@@ -24,6 +24,7 @@ add_library(application_instruments
   NoneInstrument.cpp
   SRPUpdaters.cpp
   SampleInstrument.cpp
+  SDSamplerInstrument.cpp
   SampleSourceInstrument.cpp
   SamplePool.cpp
   SampleStreamService.cpp

@@ -40,11 +40,12 @@ enum InstrumentType {
   IT_STARLOOM,
   IT_PICO_SWARM,
   IT_MSAMPLER,
+  IT_SD_SAMPLER,
   IT_LAST
 };
 static const char *InstrumentTypeNames[IT_LAST] = {
-    "NONE", "SAMPLE",   "SAMPLESOURCE", "MIDI",    "SID",
-    "FM6",  "STARLOOM", "PICOSWARM",    "MSAMPLER"};
+    "NONE", "SAMPLE",   "SAMPLESOURCE", "MIDI",     "SID",
+    "FM6",  "STARLOOM", "PICOSWARM",    "MSAMPLER", "SDSAMPLER"};
 
 inline bool InstrumentTypeUsesModernAudioVoice(InstrumentType type) {
   // This is the single source of truth for shared VoiceParameters and common

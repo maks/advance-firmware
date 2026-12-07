@@ -146,7 +146,9 @@ WavHeaderWriter::ReadHeader(I_File *file) {
     return etl::unexpected(INVALID_FILE);
   }
 
-  file->Seek(0, SEEK_SET);
+  if (!file->Seek64(0, SEEK_SET)) {
+    return etl::unexpected(INVALID_HEADER);
+  }
 
   WavHeaderInfo info;
 
@@ -173,15 +175,16 @@ WavHeaderWriter::ReadHeader(I_File *file) {
     return etl::unexpected(UNSUPPORTED_WAV_FORMAT);
   }
 
-  const long afterWavePos = file->Tell();
-  file->Seek(0, SEEK_END);
-  const uint32_t fileEnd = static_cast<uint32_t>(file->Tell());
-  file->Seek(afterWavePos, SEEK_SET);
-  if (fileEnd <= 0) {
+  const uint64_t afterWavePos = file->Tell64();
+  if (!file->Seek64(0, SEEK_END)) {
+    return etl::unexpected(INVALID_HEADER);
+  }
+  const uint64_t fileEnd = file->Tell64();
+  if (fileEnd == UINT64_MAX || !file->Seek64(afterWavePos, SEEK_SET)) {
     return etl::unexpected(INVALID_HEADER);
   }
 
-  const uint32_t riffEnd = info.riffChunkSize + 8;
+  const uint64_t riffEnd = static_cast<uint64_t>(info.riffChunkSize) + 8;
   bool fmtFound = false;
 
   while (!fmtFound) {
@@ -195,10 +198,11 @@ WavHeaderWriter::ReadHeader(I_File *file) {
     }
     info.fmtChunkSize = chunkSize;
 
-    uint32_t chunkDataOffset = file->Tell();
-    uint32_t paddedChunkSize = info.fmtChunkSize + (info.fmtChunkSize & 1);
-    uint32_t nextOffset = chunkDataOffset + paddedChunkSize;
-    if (nextOffset > riffEnd) {
+    const uint64_t chunkDataOffset = file->Tell64();
+    const uint64_t nextOffset =
+        chunkDataOffset + info.fmtChunkSize + (info.fmtChunkSize & 1);
+    if (chunkDataOffset > fileEnd || nextOffset > riffEnd ||
+        nextOffset > fileEnd) {
       Trace::Error("WavHeaderWriter: fmt chunk exceeds RIFF bounds");
       return etl::unexpected(INVALID_HEADER);
     }
@@ -208,10 +212,8 @@ WavHeaderWriter::ReadHeader(I_File *file) {
       break;
     }
 
-    file->Seek(info.fmtChunkSize, SEEK_CUR);
-
-    if (info.fmtChunkSize & 1) {
-      file->Seek(1, SEEK_CUR);
+    if (!file->Seek64(nextOffset, SEEK_SET)) {
+      return etl::unexpected(INVALID_HEADER);
     }
   }
 
@@ -323,16 +325,12 @@ WavHeaderWriter::ReadHeader(I_File *file) {
   info.bytesPerSample = info.bitsPerSample / 8;
 
   const uint32_t fmtBytesConsumed = isExtensible ? 40U : 16U;
-  if (info.fmtChunkSize > fmtBytesConsumed) {
-    uint32_t toSkip = info.fmtChunkSize - fmtBytesConsumed;
-    if (file->Tell() + toSkip > riffEnd) {
-      Trace::Error("WavHeaderWriter: fmt extra data exceeds RIFF bounds");
-      return etl::unexpected(INVALID_HEADER);
-    }
-    file->Seek(toSkip, SEEK_CUR);
-  }
-  if (info.fmtChunkSize & 1) {
-    file->Seek(1, SEEK_CUR);
+  const uint64_t fmtRemaining =
+      info.fmtChunkSize - fmtBytesConsumed + (info.fmtChunkSize & 1);
+  const uint64_t fmtPosition = file->Tell64();
+  if (fmtPosition > fileEnd || fmtRemaining > fileEnd - fmtPosition ||
+      (fmtRemaining && !file->Seek64(fmtRemaining, SEEK_CUR))) {
+    return etl::unexpected(INVALID_HEADER);
   }
 
   while (true) {
@@ -345,17 +343,20 @@ WavHeaderWriter::ReadHeader(I_File *file) {
       return etl::unexpected(INVALID_HEADER);
     }
 
-    uint32_t dataStart = file->Tell();
-    uint32_t paddedChunkSize = chunkSize + (chunkSize & 1);
-    uint32_t chunkEnd = dataStart + paddedChunkSize;
+    const uint64_t dataStart = file->Tell64();
+    if (dataStart > UINT32_MAX) {
+      return etl::unexpected(INVALID_HEADER);
+    }
+    const uint64_t payloadEnd = dataStart + chunkSize;
+    const uint64_t chunkEnd = payloadEnd + (chunkSize & 1);
+    if (payloadEnd > fileEnd) {
+      return etl::unexpected(INVALID_HEADER);
+    }
     if (chunkEnd > riffEnd) {
       // Some exporters write a too-small RIFF size while keeping a valid data
       // chunk that ends at/before EOF. Accept only this narrow mismatch.
       if (chunk == 0x61746164 && chunkEnd <= fileEnd) { // "data"
-        Trace::Log("WAVHEADER",
-                   "Accepting data chunk beyond RIFF bounds (riffEnd=%u, "
-                   "chunkEnd=%u, fileEnd=%u)",
-                   riffEnd, chunkEnd, fileEnd);
+        Trace::Log("WAVHEADER", "Accepting data chunk beyond RIFF bounds");
       } else {
         Trace::Error("WavHeaderWriter: data chunk exceeds RIFF bounds");
         return etl::unexpected(INVALID_HEADER);
@@ -364,18 +365,14 @@ WavHeaderWriter::ReadHeader(I_File *file) {
 
     if (chunk == 0x61746164) { // "data"
       info.dataChunkSize = chunkSize;
-      info.dataChunkSizeOffset = dataStart - sizeof(uint32_t);
-      info.dataOffset = dataStart;
+      info.dataChunkSizeOffset =
+          static_cast<uint32_t>(dataStart - sizeof(uint32_t));
+      info.dataOffset = static_cast<uint32_t>(dataStart);
       break;
     }
 
-    file->Seek(chunkSize, SEEK_CUR);
-
-    if (chunkSize & 1) {
-      file->Seek(1, SEEK_CUR);
-    }
-
-    if (static_cast<uint32_t>(file->Tell()) >= riffEnd) {
+    if (chunkEnd >= riffEnd || chunkEnd > fileEnd ||
+        !file->Seek64(chunkEnd, SEEK_SET)) {
       Trace::Error("WavHeaderWriter: data chunk not found within RIFF bounds");
       return etl::unexpected(INVALID_HEADER);
     }
@@ -386,9 +383,56 @@ WavHeaderWriter::ReadHeader(I_File *file) {
     return etl::unexpected(INVALID_HEADER);
   }
 
-  file->Seek(info.dataOffset, SEEK_SET);
+  if (!file->Seek64(info.dataOffset, SEEK_SET)) {
+    return etl::unexpected(INVALID_HEADER);
+  }
   return info;
 }
+
+etl::expected<StreamWavDescriptor, WAVEFILE_ERROR>
+StreamWavDescriptor::Read(I_File *file) {
+  const auto header = WavHeaderWriter::ReadHeader(file);
+  if (!header) {
+    return etl::unexpected(header.error());
+  }
+  if (header->audioFormat != WAV_FORMAT_PCM || header->bitsPerSample != 16 ||
+      (header->numChannels != 1 && header->numChannels != 2)) {
+    return etl::unexpected(UNSUPPORTED_WAV_FORMAT);
+  }
+  const uint32_t frameBytes = header->numChannels * sizeof(int16_t);
+  const uint64_t end =
+      static_cast<uint64_t>(header->dataOffset) + header->dataChunkSize;
+  if (header->blockAlign != frameBytes ||
+      header->dataChunkSize % frameBytes != 0 || end > UINT32_MAX) {
+    return etl::unexpected(INVALID_HEADER);
+  }
+  return StreamWavDescriptor{
+      .sampleRate = header->sampleRate,
+      .frameCount = header->dataChunkSize / frameBytes,
+      .dataOffset = header->dataOffset,
+      .channels = header->numChannels,
+  };
+}
+
+bool StreamWavDescriptor::GetReadRange(uint32_t firstFrame, uint32_t frames,
+                                       uint32_t &offset,
+                                       uint32_t &bytes) const {
+  if (!channels || firstFrame >= frameCount || frames == 0 ||
+      frames > frameCount - firstFrame) {
+    return false;
+  }
+  const uint32_t frameBytes = channels * sizeof(int16_t);
+  const uint64_t start =
+      static_cast<uint64_t>(dataOffset) + uint64_t{firstFrame} * frameBytes;
+  const uint64_t length = uint64_t{frames} * frameBytes;
+  if (start + length > UINT32_MAX || length > INT32_MAX) {
+    return false;
+  }
+  offset = static_cast<uint32_t>(start);
+  bytes = static_cast<uint32_t>(length);
+  return true;
+}
+
 bool WavHeaderWriter::UpdateFileSize(I_File *file, uint32_t sampleCount,
                                      uint16_t channels,
                                      uint16_t bytesPerSample) {

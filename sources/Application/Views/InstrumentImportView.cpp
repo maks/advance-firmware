@@ -927,6 +927,11 @@ void InstrumentImportView::importInstrument(const char *name) {
              "Current instrument type: %d, Imported type: %d",
              currentInstrument->GetType(), importedType);
 
+  if (currentInstrument->GetType() == IT_SD_SAMPLER ||
+      importedType == IT_SD_SAMPLER) {
+    Player::GetInstance()->Kill();
+  }
+
   if (currentInstrument->GetType() != importedType) {
     Trace::Log("INSTRUMENTIMPORT", "Converting instrument from type %d to %d",
                currentInstrument->GetType(), importedType);
@@ -957,9 +962,11 @@ void InstrumentImportView::importInstrument(const char *name) {
              importedType);
 
   I_Instrument *instrument = bank->GetInstrument(toInstrID_);
+  char projectName[MAX_PROJECT_NAME_LENGTH + 1];
+  viewData_->project_->GetProjectName(projectName);
   PersistencyResult result =
-      PersistencyService::GetInstance()->ImportInstrument(instrument,
-                                                          instrumentPath);
+      PersistencyService::GetInstance()->ImportInstrument(
+          instrument, instrumentPath, projectName);
 
   Trace::Log("INSTRUMENTIMPORT", "Imported TYPE: %d", instrument->GetType());
 

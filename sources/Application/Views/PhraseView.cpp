@@ -61,6 +61,8 @@ char instrumentTypeLetter(I_Instrument *instrument) {
     return 'W';
   case IT_MSAMPLER:
     return 'D';
+  case IT_SD_SAMPLER:
+    return 'R';
   case IT_LAST:
     return '_';
   }

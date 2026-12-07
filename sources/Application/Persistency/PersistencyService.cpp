@@ -13,6 +13,7 @@
 
 #include "PersistencyService.h"
 #include "Application/Instruments/MSamplerInstrument.h"
+#include "Application/Instruments/SDSamplerInstrument.h"
 #include "Application/Views/InstrumentTransferProgress.h"
 #include "Foundation/Services/ServiceRegistry.h"
 
@@ -224,6 +225,40 @@ PersistencyService::CreateProjectDirs_(const char *projectName) {
                 : PersistencyResult::PERSIST_ERROR;
 }
 
+bool PersistencyService::CopyStreamSamples_(const char *oldProjectPath,
+                                            const char *projectName) {
+  auto *fs = FileSystem::GetInstance();
+  FileSystemPath::PathString newProject, oldStreams, newStreams, source, target;
+  if (!FileSystemPath::JoinPath(PROJECTS_DIR, projectName, newProject) ||
+      !FileSystemPath::JoinPath(oldProjectPath, PROJECT_STREAM_SAMPLES_DIR,
+                                oldStreams) ||
+      !FileSystemPath::JoinPath(newProject.c_str(), PROJECT_STREAM_SAMPLES_DIR,
+                                newStreams)) {
+    return false;
+  }
+  if (fs->exists(oldStreams.c_str())) {
+    fileEntries_.clear();
+    if ((!fs->exists(newStreams.c_str()) &&
+         !fs->makeDir(newStreams.c_str(), true)) ||
+        !fs->ListDirectory(oldStreams.c_str(), &fileEntries_, ".wav", false)) {
+      return false;
+    }
+    for (const auto &entry : fileEntries_) {
+      if (entry.type != PFT_FILE) {
+        continue;
+      }
+      if (!FileSystemPath::JoinPath(oldStreams.c_str(), entry.name.c_str(),
+                                    source) ||
+          !FileSystemPath::JoinPath(newStreams.c_str(), entry.name.c_str(),
+                                    target) ||
+          !fs->CopyFile(source.c_str(), target.c_str())) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 PersistencyResult PersistencyService::Save(const char *projectName,
                                            const char *oldProjectName,
                                            bool saveAs) {
@@ -289,6 +324,10 @@ PersistencyResult PersistencyService::Save(const char *projectName,
           return PERSIST_ERROR;
         }
       }
+    }
+
+    if (!CopyStreamSamples_(oldProjectPath.c_str(), projectName)) {
+      return PERSIST_ERROR;
     }
   }
   if (saveAs) {
@@ -522,6 +561,42 @@ PersistencyResult PersistencyService::ExportInstrument(
     return PERSIST_SAVED;
   }
 
+  if (instrument && instrument->GetType() == IT_SD_SAMPLER) {
+    auto *sampler = static_cast<SDSamplerInstrument *>(instrument);
+    if (name.empty() || name == "." || name == ".." ||
+        std::strpbrk(name.c_str(), "/\\:") || !*sampler->GetAssetPath()) {
+      return PERSIST_ERROR;
+    }
+    FileSystemPath::PathString documentPath;
+    if (!FileSystemPath::JoinPath(INSTRUMENTS_DIR, name.c_str(),
+                                  documentPath)) {
+      return PERSIST_ERROR;
+    }
+    FileSystemPath::PathString wavePath(documentPath);
+    wavePath += ".wav";
+    documentPath += INSTRUMENT_FILE_EXTENSION;
+    if (fs->exists(documentPath.c_str()) || fs->exists(wavePath.c_str())) {
+      return overwrite ? PERSIST_ERROR : PERSIST_EXISTS;
+    }
+    if (!fs->CopyFile(sampler->GetAssetPath(), wavePath.c_str())) {
+      return PERSIST_ERROR;
+    }
+    auto file = fs->Open(documentPath.c_str(), "w");
+    if (!file) {
+      fs->DeleteFile(wavePath.c_str());
+      return PERSIST_ERROR;
+    }
+    tinyxml2::XMLPrinter printer(file.get());
+    sampler->Save(&printer);
+    if (!file->Sync()) {
+      file.reset();
+      fs->DeleteFile(documentPath.c_str());
+      fs->DeleteFile(wavePath.c_str());
+      return PERSIST_ERROR;
+    }
+    return PERSIST_SAVED;
+  }
+
   // Add .pti extension to the filename
   etl::string<MAX_INSTRUMENT_FILENAME_LENGTH> filename = name;
   filename.append(INSTRUMENT_FILE_EXTENSION);
@@ -611,8 +686,9 @@ InstrumentType PersistencyService::DetectInstrumentType(const char *name) {
   return importedType;
 }
 
-PersistencyResult PersistencyService::ImportInstrument(I_Instrument *instrument,
-                                                       const char *name) {
+PersistencyResult
+PersistencyService::ImportInstrument(I_Instrument *instrument, const char *name,
+                                     const char *projectName) {
   FileSystemPath::PathString instrumentPath;
   if (!resolveInstrumentPath(name, instrumentPath)) {
     Trace::Error("PERSISTENCYSERVICE: Could not resolve instrument path: %s",
@@ -689,6 +765,20 @@ PersistencyResult PersistencyService::ImportInstrument(I_Instrument *instrument,
     // create a new instrument of the correct type and copy parameters later
     Trace::Log("PERSISTENCYSERVICE",
                "Instrument type mismatch, will convert after loading");
+  }
+
+  if (instrument && instrument->GetType() == IT_SD_SAMPLER) {
+    auto *sampler = static_cast<SDSamplerInstrument *>(instrument);
+    FileSystemPath::PathString wavePath(instrumentPath);
+    const size_t extension = wavePath.find_last_of('.');
+    if (!projectName || extension == FileSystemPath::PathString::npos) {
+      return PERSIST_ERROR;
+    }
+    wavePath.resize(extension);
+    wavePath += ".wav";
+    if (!sampler->ImportAsset(projectName, wavePath.c_str(), true)) {
+      return PERSIST_ERROR;
+    }
   }
 
   // Restore the instrument content

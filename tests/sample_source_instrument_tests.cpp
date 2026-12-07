@@ -14,10 +14,15 @@
 #include "Application/Instruments/SampleSourceInstrument.h"
 #undef private
 #include "Application/Audio/AudioSample.h"
+#include "Application/Instruments/Filters.h"
+#include "Application/Instruments/SDSamplerInstrument.h"
 #include "Application/Player/SyncMaster.h"
+#include "System/FileSystem/FakeFileSystem.h"
+#include "TestStreamingSamplePool.h"
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace {
 
@@ -178,8 +183,10 @@ void configureLegacyPingPong(SampleInstrument &instrument,
       ->SetInt(16, false);
   requireLegacyVariable(instrument, FourCC::SampleInstrumentCrushVolume)
       ->SetInt(255, false);
-  requireLegacyVariable(instrument, FourCC::SampleInstrumentDownsample)
-      ->SetInt(0, false);
+  if (auto *downsample =
+          instrument.FindVariable(FourCC::SampleInstrumentDownsample)) {
+    downsample->SetInt(0, false);
+  }
   requireLegacyVariable(instrument, FourCC::SampleInstrumentRootNote)
       ->SetInt(48, false);
   requireLegacyVariable(instrument, FourCC::SampleInstrumentFineTune)
@@ -385,6 +392,142 @@ TEST_CASE("Legacy Sample pingpong stays within the sample allocation [#502]") {
   REQUIRE(instrument.Render(0, buffer.data(), kRenderFrameCount, false));
   for (AudioSample sample : buffer) {
     CHECK(sample == doctest::Approx(0.0f));
+  }
+}
+
+TEST_CASE("Resident Sampler PCM and cursor reference for streaming") {
+  constexpr int32_t frameCount = 96;
+  std::array<int16_t, frameCount * 2> samples{};
+  for (size_t index = 0; index < samples.size(); ++index) {
+    samples[index] = static_cast<int16_t>(
+        static_cast<int32_t>((index * 997) % 24000) - 12000);
+  }
+
+  // Indexed by channel count, interpolation, loop mode, and direction.
+  constexpr std::array<uint32_t, 24> expected = {
+      1218249665u, 1621298040u, 180535464u,  3157215210u, 2582754277u,
+      37909598u,   2358204583u, 1411182134u, 3376768559u, 367986290u,
+      1550804709u, 2285492655u, 1019807531u, 1687157099u, 4051793987u,
+      82937847u,   1181196194u, 2800362041u, 3675893868u, 3341359942u,
+      1876461732u, 1716285871u, 3780190928u, 645893969u};
+  size_t fixtureIndex = 0;
+  TestSamplePool pool;
+  SamplePoolInstallGuard poolGuard(&pool);
+  for (int32_t channels : {1, 2}) {
+    for (int32_t interpolation : {0, 1}) {
+      for (int32_t mode : {SILM_ONESHOT, SILM_LOOP, SILM_LOOP_PINGPONG}) {
+        for (bool reverse : {false, true}) {
+          CAPTURE(channels);
+          CAPTURE(interpolation);
+          CAPTURE(mode);
+          CAPTURE(reverse);
+          TestSoundSource source(samples.data(), frameCount, 44100, channels);
+          SampleInstrument instrument;
+          configureLegacyPingPong(instrument, source, reverse ? 24 : 64);
+          requireLegacyVariable(instrument, FourCC::SampleInstrumentStart)
+              ->SetInt(reverse ? 68 : 20, false);
+          requireLegacyVariable(instrument, FourCC::SampleInstrumentLoopStart)
+              ->SetInt(reverse ? 56 : 32, false);
+          requireLegacyVariable(instrument, FourCC::SampleInstrumentLoopMode)
+              ->SetInt(mode, false);
+          requireLegacyVariable(instrument,
+                                FourCC::SampleInstrumentInterpolation)
+              ->SetInt(interpolation, false);
+
+          REQUIRE(instrument.Start(0, NOTE_C3, InstrumentStartMode::NewNote));
+          uint32_t fingerprint = 2166136261u;
+          const auto record = [&fingerprint](uint32_t value) {
+            fingerprint = (fingerprint ^ value) * 16777619u;
+          };
+          for (int32_t block = 0; block < 12; ++block) {
+            std::array<AudioSample, 16> output{};
+            record(instrument.Render(0, output.data(), 8, false));
+            uint32_t position = 0;
+            record(instrument.GetPlaybackPosition(0, position));
+            record(position);
+            for (AudioSample sample : output) {
+              record(static_cast<uint32_t>(std::lround(sample * 32768.0f)));
+            }
+          }
+          CHECK(fingerprint == expected[fixtureIndex++]);
+          instrument.Stop(0);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("SD Sampler matches resident PCM across rolling page boundaries") {
+  constexpr int32_t frames = 17000;
+  constexpr int32_t channels = 2;
+  std::vector<int16_t> pcm(frames * channels);
+  for (size_t index = 0; index < pcm.size(); ++index) {
+    pcm[index] =
+        static_cast<int16_t>(static_cast<int32_t>(index % 12000) - 6000);
+  }
+  FakeFileSystem fs;
+  struct FileSystemGuard {
+    explicit FileSystemGuard(FileSystem *fs) { FileSystem::Install(fs); }
+    ~FileSystemGuard() { FileSystem::Install(nullptr); }
+  } fsGuard(&fs);
+  TestStreamingSamplePool pool;
+  SamplePoolInstallGuard poolGuard(&pool);
+  const char *path = "/projects/Parity/stream-samples/Parity.wav";
+  fs.AddDirectory("/projects");
+  fs.AddDirectory("/projects/Parity");
+  fs.AddDirectory("/projects/Parity/stream-samples");
+  fs.AddFile(path);
+  auto file = fs.Open(path, "w");
+  REQUIRE(file);
+  REQUIRE(WavHeaderWriter::WriteHeader(file.get(), 44100, channels, 16));
+  REQUIRE(file->Write(pcm.data(), sizeof(int16_t), pcm.size()) ==
+          pcm.size() * sizeof(int16_t));
+  REQUIRE(WavHeaderWriter::UpdateFileSize(file.get(), frames, channels, 2));
+  file.reset();
+
+  TestSoundSource source(pcm.data(), frames, 44100, channels);
+  SampleInstrument resident;
+  SDSamplerInstrument stream;
+  stream.SetAssetReference("Parity.wav");
+  for (int32_t interpolation : {0, 1}) {
+    for (bool reverse : {false, true}) {
+      CAPTURE(interpolation);
+      CAPTURE(reverse);
+      for (SampleInstrument *instrument :
+           {&resident, static_cast<SampleInstrument *>(&stream)}) {
+        configureLegacyPingPong(*instrument, source,
+                                reverse ? 256 : frames - 1);
+        requireLegacyVariable(*instrument, FourCC::SampleInstrumentStart)
+            ->SetInt(reverse ? frames - 2 : 256, false);
+        requireLegacyVariable(*instrument, FourCC::SampleInstrumentLoopStart)
+            ->SetInt(reverse ? frames - 4 : 300, false);
+        requireLegacyVariable(*instrument, FourCC::SampleInstrumentFineTune)
+            ->SetInt(127, false);
+        requireLegacyVariable(*instrument,
+                              FourCC::SampleInstrumentInterpolation)
+            ->SetInt(interpolation, false);
+      }
+      *get_filter(0) = {};
+      *get_filter(1) = {};
+      init_filters();
+      REQUIRE(stream.ResolveAsset("Parity"));
+      REQUIRE(resident.Start(0, NOTE_C3));
+      REQUIRE(stream.Start(1, NOTE_C3, InstrumentStartMode::NewNote));
+      for (int32_t block = 0; block < 440; ++block) {
+        std::array<AudioSample, 128> expected{};
+        std::array<AudioSample, 128> actual{};
+        REQUIRE(resident.Render(0, expected.data(), 64, false));
+        REQUIRE(stream.Render(1, actual.data(), 64, false));
+        uint32_t expectedPosition = 0;
+        uint32_t actualPosition = 0;
+        REQUIRE(resident.GetPlaybackPosition(0, expectedPosition));
+        REQUIRE(stream.GetPlaybackPosition(1, actualPosition));
+        CHECK(expectedPosition == actualPosition);
+        CHECK(expected == actual);
+      }
+      resident.Stop(0);
+      stream.Stop(1);
+    }
   }
 }
 

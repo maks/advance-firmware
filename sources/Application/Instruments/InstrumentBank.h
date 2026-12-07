@@ -22,6 +22,7 @@
 #include "MSamplerInstrument.h"
 #include "MidiInstrument.h"
 #include "NoneInstrument.h"
+#include "SDSamplerInstrument.h"
 #include "SIDInstrument.h"
 #include "SampleInstrument.h"
 #include "SampleSourceInstrument.h"
@@ -45,6 +46,8 @@ public:
   virtual void SaveContent(tinyxml2::XMLPrinter *printer);
   virtual void RestoreContent(PersistencyDocument *doc);
   void Init();
+  void ResolveStreamSamples(const char *projectName);
+  void DetachStreamSamples();
   void OnStart();
   unsigned short GetNextAndAssignID(InstrumentType type, unsigned char id);
   void releaseInstrument(unsigned short id);
@@ -72,7 +75,7 @@ private:
   etl::variant_pool<MAX_INSTRUMENT_COUNT, SampleInstrument,
                     SampleSourceInstrument, MidiInstrument, SIDInstrument,
                     FM6Instrument, StarLoomInstrument, picoSwarmInstrument,
-                    MSamplerInstrument>
+                    MSamplerInstrument, SDSamplerInstrument>
       instrumentPool_;
   NoneInstrument none_ = NoneInstrument();
   // Loading or importing a legacy sample instrument opts the project into

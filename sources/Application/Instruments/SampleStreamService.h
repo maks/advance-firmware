@@ -16,7 +16,8 @@ public:
                    std::atomic<uint16_t> &pending);
   static void Wait(std::atomic<uint16_t> &pending);
   // Called from lifecycle/UI code only, after stopping new requests.
-  static void Release(std::atomic<uint16_t> &pending);
+  static void Release(std::atomic<uint16_t> &pending,
+                      const char *path = nullptr);
 };
 
 #endif

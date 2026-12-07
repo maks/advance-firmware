@@ -367,3 +367,76 @@ TEST_CASE("MSAMPLER replacement is continuous across render blocks") {
     voice.StopInstrument();
   }
 }
+
+TEST_CASE("SD Sampler plays and clones a canonical project asset") {
+  FakeFileSystem fs;
+  FileSystemScope fsScope(&fs);
+  TestStreamingSamplePool pool;
+  SamplePoolScope poolScope(&pool);
+  fs.AddDirectory("/projects");
+  fs.AddDirectory("/projects/Test");
+  fs.AddDirectory("/projects/Test/stream-samples");
+  addPcm16Wav(fs, "/projects/Test/stream-samples/Note.wav");
+  auto bank = std::make_unique<InstrumentBank>();
+  REQUIRE(bank->GetNextAndAssignID(IT_SD_SAMPLER, 0) == 0);
+  auto *instrument = static_cast<SDSamplerInstrument *>(bank->GetInstrument(0));
+  instrument->SetAssetReference("Note.wav");
+  REQUIRE_FALSE(instrument->IsEmpty());
+  instrument->FindVariable(FourCC::SampleInstrumentEnd)->SetInt(4, false);
+  bank->ResolveStreamSamples("Test");
+
+  REQUIRE(instrument->Start(0, 60, InstrumentStartMode::NewNote));
+  uint32_t position = 0;
+  REQUIRE(instrument->GetPlaybackPosition(0, position));
+  CHECK(position == 0);
+  instrument->ProcessCommand(0, TrackerCommand::InstrumentCommandPlayOfset,
+                             0x8000);
+  instrument->ProcessCommand(0, TrackerCommand::InstrumentCommandLoopOfset,
+                             0x0001);
+  REQUIRE(instrument->GetPlaybackPosition(0, position));
+  CHECK(position == 0);
+
+  std::array<AudioSample, 2> frame{};
+  REQUIRE(instrument->Render(0, frame.data(), 1, false));
+  CHECK(frame[0] > 0.0f);
+  CHECK(frame[1] > 0.0f);
+  REQUIRE(instrument->GetPlaybackPosition(0, position));
+  CHECK(position == 1);
+  const auto cloneId = bank->Clone(0);
+  REQUIRE(cloneId != NO_MORE_INSTRUMENT);
+  auto *clone = bank->GetInstrument(cloneId);
+  CHECK(clone->GetType() == IT_SD_SAMPLER);
+  CHECK(clone->Start(1, 60));
+  bank->Reset();
+}
+
+TEST_CASE(
+    "SD Sampler retires rolling PCM before another asset uses the channel") {
+  FakeFileSystem fs;
+  FileSystemScope fsScope(&fs);
+  addPcm16Wav(fs, "/First.wav");
+  addPcm16Wav(fs, "/Second.wav");
+  auto file = fs.Open("/First.wav", "r");
+  const auto descriptor = StreamWavDescriptor::Read(file.get());
+  REQUIRE(descriptor);
+  file.reset();
+
+  StreamSamplePages pages;
+  std::vector<int16_t> storage(StreamSamplePages::PageCount *
+                               StreamSamplePages::PageBytes / sizeof(int16_t));
+  pages.SetStorage(storage.data());
+  REQUIRE(pages.Request("/First.wav", *descriptor, 0, 0));
+  REQUIRE(pages.Find(0).data);
+  CHECK(pages.Find(0).data[0] == 8000);
+  pages.Invalidate();
+  CHECK_FALSE(pages.Find(0).data);
+
+  fs.AddFile("/Truncated.wav");
+  CHECK_FALSE(pages.Request("/Truncated.wav", *descriptor, 0, 0));
+  CHECK(pages.Failed(0));
+  CHECK_FALSE(pages.Find(0).data);
+  REQUIRE(pages.Request("/Second.wav", *descriptor, 0, 0));
+  REQUIRE(pages.Find(0).data);
+  pages.Drain();
+  CHECK_FALSE(pages.Find(0).data);
+}
