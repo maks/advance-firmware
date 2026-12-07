@@ -32,8 +32,8 @@ struct renderParams {
   fixed streamFraction_;
   AudioSample streamLastLeft_;
   AudioSample streamLastRight_;
-  int rendFirst_;  // position of the first sample (can be either start or loop
-                   // depending on the mode)
+  int rendFirst_; // position of the first sample (can be either start or loop
+                  // depending on the mode)
   int rendLoopStart_; // Loop start position
   int rendLoopEnd_;   // Loop end position
 
