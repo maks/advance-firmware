@@ -1,0 +1,775 @@
+{
+  "before": {
+    "host_time": 398050.102587587,
+    "counters": {
+      "version": 3,
+      "cpuHz": 479808000,
+      "captureEpoch": 1,
+      "audioUnderruns": 13,
+      "pageMisses": 20,
+      "interpolationMisses": 9,
+      "queueFull": 0,
+      "queueHighWater": 8,
+      "streamErrors": 0,
+      "fileCacheHits": 912,
+      "sdReadTransfers": 9097,
+      "sdReadSectors": 59327,
+      "sdBounceTransfers": 9097,
+      "sdErrors": 0,
+      "sdTimeouts": 0,
+      "audio": {
+        "count": 1599,
+        "lastCycles": 2043273,
+        "maxCycles": 2861513,
+        "totalCycles": 2280744719,
+        "epoch": 0,
+        "windowMaxCycles": 2861513
+      },
+      "streamRead": {
+        "count": 913,
+        "lastCycles": 4119882,
+        "maxCycles": 6211718,
+        "totalCycles": 3929815085,
+        "epoch": 0,
+        "windowMaxCycles": 6211718
+      },
+      "streamQueueWait": {
+        "count": 914,
+        "lastCycles": 6880818,
+        "maxCycles": 32713154,
+        "totalCycles": 5263160165,
+        "epoch": 0,
+        "windowMaxCycles": 32713154
+      },
+      "streamOpen": {
+        "count": 2,
+        "lastCycles": 823895,
+        "maxCycles": 823895,
+        "totalCycles": 1610146,
+        "epoch": 0,
+        "windowMaxCycles": 823895
+      },
+      "streamSeek": {
+        "count": 643,
+        "lastCycles": 135886,
+        "maxCycles": 1213692,
+        "totalCycles": 103266190,
+        "epoch": 0,
+        "windowMaxCycles": 1213692
+      },
+      "streamDataRead": {
+        "count": 913,
+        "lastCycles": 3982129,
+        "maxCycles": 6066607,
+        "totalCycles": 3824249822,
+        "epoch": 0,
+        "windowMaxCycles": 6066607
+      },
+      "sdWait": {
+        "count": 9104,
+        "lastCycles": 284828,
+        "maxCycles": 2672732,
+        "totalCycles": 3122862246,
+        "epoch": 0,
+        "windowMaxCycles": 2672732
+      },
+      "uiDispatch": {
+        "count": 894,
+        "lastCycles": 446735,
+        "maxCycles": 455019535,
+        "totalCycles": 947260322,
+        "epoch": 0,
+        "windowMaxCycles": 455019535
+      },
+      "uiGap": {
+        "count": 893,
+        "lastCycles": 15800216,
+        "maxCycles": 455020260,
+        "totalCycles": 14297801075,
+        "epoch": 0,
+        "windowMaxCycles": 455020260
+      },
+      "inputScanGap": {
+        "count": 2904,
+        "lastCycles": 4703246,
+        "maxCycles": 24222280,
+        "totalCycles": 14322751872,
+        "epoch": 0,
+        "windowMaxCycles": 24222280
+      },
+      "inputQueueWait": {
+        "count": 2,
+        "lastCycles": 2585,
+        "maxCycles": 2658,
+        "totalCycles": 5243,
+        "epoch": 0,
+        "windowMaxCycles": 2658
+      },
+      "inputDispatchLatency": {
+        "count": 2,
+        "lastCycles": 29179,
+        "maxCycles": 29179,
+        "totalCycles": 33378,
+        "epoch": 0,
+        "windowMaxCycles": 29179
+      },
+      "samplerRender": {
+        "count": 6960,
+        "lastCycles": 204,
+        "maxCycles": 267460,
+        "totalCycles": 1060815179,
+        "epoch": 0,
+        "windowMaxCycles": 267460
+      },
+      "samplerRenderByChannel": [
+        {
+          "count": 870,
+          "lastCycles": 200199,
+          "maxCycles": 221491,
+          "totalCycles": 166773587,
+          "epoch": 0,
+          "windowMaxCycles": 221491
+        },
+        {
+          "count": 870,
+          "lastCycles": 172190,
+          "maxCycles": 201747,
+          "totalCycles": 147545941,
+          "epoch": 0,
+          "windowMaxCycles": 201747
+        },
+        {
+          "count": 870,
+          "lastCycles": 188845,
+          "maxCycles": 207975,
+          "totalCycles": 158436512,
+          "epoch": 0,
+          "windowMaxCycles": 207975
+        },
+        {
+          "count": 870,
+          "lastCycles": 186820,
+          "maxCycles": 212679,
+          "totalCycles": 159756397,
+          "epoch": 0,
+          "windowMaxCycles": 212679
+        },
+        {
+          "count": 870,
+          "lastCycles": 211399,
+          "maxCycles": 235373,
+          "totalCycles": 166377996,
+          "epoch": 0,
+          "windowMaxCycles": 235373
+        },
+        {
+          "count": 870,
+          "lastCycles": 239207,
+          "maxCycles": 258153,
+          "totalCycles": 175945053,
+          "epoch": 0,
+          "windowMaxCycles": 258153
+        },
+        {
+          "count": 870,
+          "lastCycles": 88,
+          "maxCycles": 197708,
+          "totalCycles": 71520221,
+          "epoch": 0,
+          "windowMaxCycles": 197708
+        },
+        {
+          "count": 870,
+          "lastCycles": 81,
+          "maxCycles": 267337,
+          "totalCycles": 13507236,
+          "epoch": 0,
+          "windowMaxCycles": 267337
+        }
+      ],
+      "voiceRenderByChannel": [
+        {
+          "count": 1599,
+          "lastCycles": 228088,
+          "maxCycles": 249408,
+          "totalCycles": 191127841,
+          "epoch": 0,
+          "windowMaxCycles": 249408
+        },
+        {
+          "count": 1599,
+          "lastCycles": 200011,
+          "maxCycles": 229594,
+          "totalCycles": 171836071,
+          "epoch": 0,
+          "windowMaxCycles": 229594
+        },
+        {
+          "count": 1599,
+          "lastCycles": 216702,
+          "maxCycles": 235813,
+          "totalCycles": 182721641,
+          "epoch": 0,
+          "windowMaxCycles": 235813
+        },
+        {
+          "count": 1599,
+          "lastCycles": 214655,
+          "maxCycles": 240495,
+          "totalCycles": 184032265,
+          "epoch": 0,
+          "windowMaxCycles": 240495
+        },
+        {
+          "count": 1599,
+          "lastCycles": 239255,
+          "maxCycles": 263205,
+          "totalCycles": 190657016,
+          "epoch": 0,
+          "windowMaxCycles": 263205
+        },
+        {
+          "count": 1599,
+          "lastCycles": 267040,
+          "maxCycles": 285977,
+          "totalCycles": 200219172,
+          "epoch": 0,
+          "windowMaxCycles": 285977
+        },
+        {
+          "count": 1599,
+          "lastCycles": 544,
+          "maxCycles": 225531,
+          "totalCycles": 83409545,
+          "epoch": 0,
+          "windowMaxCycles": 225531
+        },
+        {
+          "count": 1599,
+          "lastCycles": 495,
+          "maxCycles": 295140,
+          "totalCycles": 15966245,
+          "epoch": 0,
+          "windowMaxCycles": 295140
+        }
+      ],
+      "sdSamplerColdStarts": 0,
+      "sdSamplerReadFailures": 0
+    }
+  },
+  "after": {
+    "host_time": 398080.27435992,
+    "counters": {
+      "version": 3,
+      "cpuHz": 479808000,
+      "captureEpoch": 1,
+      "audioUnderruns": 13,
+      "pageMisses": 54,
+      "interpolationMisses": 26,
+      "queueFull": 0,
+      "queueHighWater": 8,
+      "streamErrors": 0,
+      "fileCacheHits": 2642,
+      "sdReadTransfers": 25879,
+      "sdReadSectors": 171293,
+      "sdBounceTransfers": 25879,
+      "sdErrors": 0,
+      "sdTimeouts": 0,
+      "audio": {
+        "count": 3259,
+        "lastCycles": 2046929,
+        "maxCycles": 2861513,
+        "totalCycles": 5749486039,
+        "epoch": 1,
+        "windowMaxCycles": 2735567
+      },
+      "streamRead": {
+        "count": 2644,
+        "lastCycles": 3233910,
+        "maxCycles": 6211718,
+        "totalCycles": 11381431642,
+        "epoch": 1,
+        "windowMaxCycles": 6040353
+      },
+      "streamQueueWait": {
+        "count": 2644,
+        "lastCycles": 3991157,
+        "maxCycles": 32713154,
+        "totalCycles": 14989521523,
+        "epoch": 1,
+        "windowMaxCycles": 31997485
+      },
+      "streamOpen": {
+        "count": 2,
+        "lastCycles": 823895,
+        "maxCycles": 823895,
+        "totalCycles": 1610146,
+        "epoch": 0,
+        "windowMaxCycles": 823895
+      },
+      "streamSeek": {
+        "count": 1849,
+        "lastCycles": 139333,
+        "maxCycles": 1213692,
+        "totalCycles": 295395933,
+        "epoch": 1,
+        "windowMaxCycles": 189796
+      },
+      "streamDataRead": {
+        "count": 2644,
+        "lastCycles": 3093747,
+        "maxCycles": 6066607,
+        "totalCycles": 11082035772,
+        "epoch": 1,
+        "windowMaxCycles": 5976987
+      },
+      "sdWait": {
+        "count": 25887,
+        "lastCycles": 126577,
+        "maxCycles": 2672732,
+        "totalCycles": 8993079372,
+        "epoch": 1,
+        "windowMaxCycles": 2579846
+      },
+      "uiDispatch": {
+        "count": 1806,
+        "lastCycles": 349581,
+        "maxCycles": 455019535,
+        "totalCycles": 1579451310,
+        "epoch": 1,
+        "windowMaxCycles": 5577949
+      },
+      "uiGap": {
+        "count": 1805,
+        "lastCycles": 16164858,
+        "maxCycles": 455020260,
+        "totalCycles": 28738435727,
+        "epoch": 1,
+        "windowMaxCycles": 17987172
+      },
+      "inputScanGap": {
+        "count": 5793,
+        "lastCycles": 4798170,
+        "maxCycles": 24222280,
+        "totalCycles": 28752497816,
+        "epoch": 1,
+        "windowMaxCycles": 8130750
+      },
+      "inputQueueWait": {
+        "count": 2,
+        "lastCycles": 2585,
+        "maxCycles": 2658,
+        "totalCycles": 5243,
+        "epoch": 0,
+        "windowMaxCycles": 2658
+      },
+      "inputDispatchLatency": {
+        "count": 2,
+        "lastCycles": 29179,
+        "maxCycles": 29179,
+        "totalCycles": 33378,
+        "epoch": 0,
+        "windowMaxCycles": 29179
+      },
+      "samplerRender": {
+        "count": 20240,
+        "lastCycles": 204,
+        "maxCycles": 270734,
+        "totalCycles": 3084658230,
+        "epoch": 1,
+        "windowMaxCycles": 270734
+      },
+      "samplerRenderByChannel": [
+        {
+          "count": 2530,
+          "lastCycles": 197832,
+          "maxCycles": 225434,
+          "totalCycles": 485323303,
+          "epoch": 1,
+          "windowMaxCycles": 225434
+        },
+        {
+          "count": 2530,
+          "lastCycles": 184493,
+          "maxCycles": 201747,
+          "totalCycles": 429430282,
+          "epoch": 1,
+          "windowMaxCycles": 201338
+        },
+        {
+          "count": 2530,
+          "lastCycles": 192519,
+          "maxCycles": 208090,
+          "totalCycles": 460834236,
+          "epoch": 1,
+          "windowMaxCycles": 208090
+        },
+        {
+          "count": 2530,
+          "lastCycles": 187634,
+          "maxCycles": 216521,
+          "totalCycles": 465170385,
+          "epoch": 1,
+          "windowMaxCycles": 216521
+        },
+        {
+          "count": 2530,
+          "lastCycles": 208327,
+          "maxCycles": 239473,
+          "totalCycles": 484533325,
+          "epoch": 1,
+          "windowMaxCycles": 239473
+        },
+        {
+          "count": 2530,
+          "lastCycles": 234369,
+          "maxCycles": 259783,
+          "totalCycles": 512910498,
+          "epoch": 1,
+          "windowMaxCycles": 259783
+        },
+        {
+          "count": 2530,
+          "lastCycles": 87,
+          "maxCycles": 197708,
+          "totalCycles": 205706044,
+          "epoch": 1,
+          "windowMaxCycles": 194725
+        },
+        {
+          "count": 2530,
+          "lastCycles": 81,
+          "maxCycles": 270611,
+          "totalCycles": 37977213,
+          "epoch": 1,
+          "windowMaxCycles": 270611
+        }
+      ],
+      "voiceRenderByChannel": [
+        {
+          "count": 3259,
+          "lastCycles": 225757,
+          "maxCycles": 253366,
+          "totalCycles": 556104137,
+          "epoch": 1,
+          "windowMaxCycles": 253366
+        },
+        {
+          "count": 3259,
+          "lastCycles": 212341,
+          "maxCycles": 229594,
+          "totalCycles": 500023921,
+          "epoch": 1,
+          "windowMaxCycles": 229189
+        },
+        {
+          "count": 3259,
+          "lastCycles": 220367,
+          "maxCycles": 235928,
+          "totalCycles": 531420248,
+          "epoch": 1,
+          "windowMaxCycles": 235928
+        },
+        {
+          "count": 3259,
+          "lastCycles": 215505,
+          "maxCycles": 244352,
+          "totalCycles": 535721515,
+          "epoch": 1,
+          "windowMaxCycles": 244352
+        },
+        {
+          "count": 3259,
+          "lastCycles": 236173,
+          "maxCycles": 267283,
+          "totalCycles": 555101185,
+          "epoch": 1,
+          "windowMaxCycles": 267283
+        },
+        {
+          "count": 3259,
+          "lastCycles": 262220,
+          "maxCycles": 287623,
+          "totalCycles": 583465112,
+          "epoch": 1,
+          "windowMaxCycles": 287623
+        },
+        {
+          "count": 3259,
+          "lastCycles": 559,
+          "maxCycles": 225531,
+          "totalCycles": 239815311,
+          "epoch": 1,
+          "windowMaxCycles": 222587
+        },
+        {
+          "count": 3259,
+          "lastCycles": 495,
+          "maxCycles": 298400,
+          "totalCycles": 44893567,
+          "epoch": 1,
+          "windowMaxCycles": 298400
+        }
+      ],
+      "sdSamplerColdStarts": 0,
+      "sdSamplerReadFailures": 0
+    }
+  },
+  "summary": {
+    "elapsed_seconds": 30.171772332978435,
+    "metrics": {
+      "audio": {
+        "count": 1660,
+        "mean_ms": 4.355082042857304,
+        "window_max_ms": 5.701378468053888,
+        "elapsed_percent": 23.960926495660928
+      },
+      "streamRead": {
+        "count": 1731,
+        "mean_ms": 8.971931441794897,
+        "window_max_ms": 12.589104391756702,
+        "elapsed_percent": 51.47332133608827
+      },
+      "streamQueueWait": {
+        "count": 1730,
+        "mean_ms": 11.717549927003557,
+        "window_max_ms": 66.68810232426304,
+        "elapsed_percent": 67.18651178326404
+      },
+      "streamOpen": {
+        "count": 0,
+        "mean_ms": null,
+        "window_max_ms": null,
+        "elapsed_percent": 0.0
+      },
+      "streamSeek": {
+        "count": 1206,
+        "mean_ms": 0.33203189892596063,
+        "window_max_ms": 0.39556655995731627,
+        "elapsed_percent": 1.3271692020127996
+      },
+      "streamDataRead": {
+        "count": 1731,
+        "mean_ms": 8.738554575980208,
+        "window_max_ms": 12.457039065626251,
+        "elapsed_percent": 50.134403123837046
+      },
+      "sdWait": {
+        "count": 16783,
+        "mean_ms": 0.7289824714072007,
+        "window_max_ms": 5.376829898626117,
+        "elapsed_percent": 40.54953312853435
+      },
+      "uiDispatch": {
+        "count": 912,
+        "mean_ms": 1.444727626065046,
+        "window_max_ms": 11.625377234227024,
+        "elapsed_percent": 4.366967841432252
+      },
+      "uiGap": {
+        "count": 912,
+        "mean_ms": 33.000761187150296,
+        "window_max_ms": 37.48827030812325,
+        "elapsed_percent": 99.75116433509841
+      },
+      "inputScanGap": {
+        "count": 2889,
+        "mean_ms": 10.409830500793833,
+        "window_max_ms": 16.945840836334533,
+        "elapsed_percent": 99.67594871422855
+      },
+      "inputQueueWait": {
+        "count": 0,
+        "mean_ms": null,
+        "window_max_ms": null,
+        "elapsed_percent": 0.0
+      },
+      "inputDispatchLatency": {
+        "count": 0,
+        "mean_ms": null,
+        "window_max_ms": null,
+        "elapsed_percent": 0.0
+      },
+      "samplerRender": {
+        "count": 13280,
+        "mean_ms": 0.3176225075559842,
+        "window_max_ms": 0.5642548686141123,
+        "elapsed_percent": 13.980043511507844
+      }
+    },
+    "counter_deltas": {
+      "audioUnderruns": 0,
+      "pageMisses": 34,
+      "interpolationMisses": 17,
+      "queueFull": 0,
+      "streamErrors": 0,
+      "fileCacheHits": 1730,
+      "sdReadTransfers": 16782,
+      "sdReadSectors": 111966,
+      "sdBounceTransfers": 16782,
+      "sdErrors": 0,
+      "sdTimeouts": 0,
+      "sdSamplerColdStarts": 0,
+      "sdSamplerReadFailures": 0
+    },
+    "samplerRenderByChannel": {
+      "channels": [
+        {
+          "channel": 1,
+          "count": 1660,
+          "mean_ms": 0.3999462686681098,
+          "window_max_ms": 0.4698421035080699,
+          "elapsed_percent": 2.2004368807442996,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 2,
+          "count": 1660,
+          "mean_ms": 0.3539120731123775,
+          "window_max_ms": 0.4196220154728558,
+          "elapsed_percent": 1.947164504898515,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 3,
+          "count": 1660,
+          "mean_ms": 0.37966708269653243,
+          "window_max_ms": 0.4336943110577564,
+          "elapsed_percent": 2.0888642215670212,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 4,
+          "count": 1660,
+          "mean_ms": 0.38345406937875554,
+          "window_max_ms": 0.45126592303588103,
+          "elapsed_percent": 2.1096995832524836,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 5,
+          "count": 1660,
+          "mean_ms": 0.39945110699902453,
+          "window_max_ms": 0.4991017240229425,
+          "elapsed_percent": 2.1977125847977104,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 6,
+          "count": 1660,
+          "mean_ms": 0.42306762690015765,
+          "window_max_ms": 0.5414311557956516,
+          "elapsed_percent": 2.32764669209253,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 7,
+          "count": 1660,
+          "mean_ms": 0.1684732916761082,
+          "window_max_ms": 0.4058394191009737,
+          "elapsed_percent": 0.9269116215511763,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 8,
+          "count": 1660,
+          "mean_ms": 0.030722601540616245,
+          "window_max_ms": 0.5639985160730959,
+          "elapsed_percent": 0.1690305693500124,
+          "budget_percent": 6.25,
+          "within_budget": true
+        }
+      ],
+      "total_elapsed_percent": 13.967466658253748,
+      "total_budget_percent": 50.0,
+      "within_total_budget": true
+    },
+    "voiceRenderByChannel": {
+      "channels": [
+        {
+          "channel": 1,
+          "count": 1660,
+          "mean_ms": 0.4582358746711536,
+          "window_max_ms": 0.5280570561557957,
+          "elapsed_percent": 2.5211364568155767,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 2,
+          "count": 1660,
+          "mean_ms": 0.4120471607317626,
+          "window_max_ms": 0.47766815059357076,
+          "elapsed_percent": 2.267013946897313,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 3,
+          "count": 1660,
+          "mean_ms": 0.43779887331438594,
+          "window_max_ms": 0.49171335200746963,
+          "elapsed_percent": 2.4086955240197496,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 4,
+          "count": 1660,
+          "mean_ms": 0.44155369226003655,
+          "window_max_ms": 0.5092703748165933,
+          "elapsed_percent": 2.4293539042467778,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 5,
+          "count": 1660,
+          "mean_ms": 0.4575677773619488,
+          "window_max_ms": 0.557062408296652,
+          "elapsed_percent": 2.517460698159305,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 6,
+          "count": 1660,
+          "mean_ms": 0.48117381992957825,
+          "window_max_ms": 0.5994543650793651,
+          "elapsed_percent": 2.6473371609331995,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 7,
+          "count": 1660,
+          "mean_ms": 0.1963709253781834,
+          "window_max_ms": 0.4639084800586901,
+          "elapsed_percent": 1.0803996945565095,
+          "budget_percent": 6.25,
+          "within_budget": true
+        },
+        {
+          "channel": 8,
+          "count": 1660,
+          "mean_ms": 0.03631889753893525,
+          "window_max_ms": 0.6219154328398026,
+          "elapsed_percent": 0.1998204455783158,
+          "budget_percent": 6.25,
+          "within_budget": true
+        }
+      ],
+      "total_elapsed_percent": 16.071217831206745,
+      "total_budget_percent": 50.0,
+      "within_total_budget": true
+    },
+    "queue_high_water_since_boot": 8
+  }
+}

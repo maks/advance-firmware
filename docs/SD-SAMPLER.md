@@ -28,4 +28,6 @@ Use the [streaming performance capture procedure](MSAMPLER-PERF.md) with the
 matching Release ELF. Record `sdSamplerColdStarts` separately from steady
 playback. Check `pageMisses`, `interpolationMisses`,
 `sdSamplerReadFailures`, and `audioUnderruns` over each workload. The
-eight-track workload and pitch/card limits are pending hardware qualification.
+[temporary eight-channel DWT capture](perf/sd-sampler-dwt-qualification.md)
+passed the voice CPU allocation but recorded page and interpolation misses, so
+sample continuity and pitch/card limits still need hardware qualification.
