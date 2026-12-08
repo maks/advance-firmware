@@ -36,6 +36,7 @@
 #include "SampleIndexField.h"
 #include "SampleSlicer.h"
 #include "ViewData.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -80,6 +81,8 @@ protected:
   void addFM6Param(int x, int y, FM6Instrument &instrument,
                    const FM6ParamDef &def);
   void fillSampleParameters();
+  void drawStreamWaveform();
+  void updateStreamWaveform();
   void fillSampleSourceParameters();
   void fillMidiParameters();
   void fillSIDParameters();
@@ -136,6 +139,14 @@ private:
   char fm6FixedFrequencyLabel_[FM6FixedFrequencyLabelSize] = {};
   etl::string<SliceCountLabelSize> sliceCountLabel_;
 
+  etl::string<MAX_INSTRUMENT_FILENAME_LENGTH> streamSampleLabel_;
+  static constexpr uint32_t StreamPreviewBuckets = 64;
+  struct StreamPreviewBucket {
+    int16_t minimum = 0;
+    int16_t maximum = 0;
+  };
+  std::array<StreamPreviewBucket, StreamPreviewBuckets> streamWaveform_{};
+  uint32_t streamPreviewCount_ = 0;
   // Variables for export confirmation dialog
   I_Instrument *pendingPurgeInstrument_ = nullptr;
   I_Instrument *pendingSampleChangeInstrument_ = nullptr;

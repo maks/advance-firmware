@@ -33,6 +33,19 @@ struct WavHeaderInfo {
   uint32_t dataOffset = 0;
 };
 
+// Metadata for direct reads of canonical project PCM. Frame offsets are
+// validated once at load time and can be computed without opening the file.
+struct StreamWavDescriptor {
+  uint32_t sampleRate = 0;
+  uint32_t frameCount = 0;
+  uint32_t dataOffset = 0;
+  uint16_t channels = 0;
+
+  bool GetReadRange(uint32_t firstFrame, uint32_t frames, uint32_t &offset,
+                    uint32_t &bytes) const;
+  static etl::expected<StreamWavDescriptor, WAVEFILE_ERROR> Read(I_File *file);
+};
+
 class WavHeaderWriter {
 public:
   // Write WAV header to I_File

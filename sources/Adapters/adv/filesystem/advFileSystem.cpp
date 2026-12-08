@@ -338,23 +338,23 @@ bool advFileSystem::CopyFile(const char *srcFilename,
     return false;
   }
 
-  // Copy source to destination
+  bool copied = true;
   for (;;) {
-    res = f_read(&fsrc, fileCopyBuffer, sizeof(fileCopyBuffer),
-                 &br); // Read a chunk of data from the source file
-    if (br == 0)
-      break; // error or eof
-    res = f_write(&fdst, fileCopyBuffer, br,
-                  &bw); // Write it to the destination file
-    if (bw < br)
-      break; // error or disk full
+    res = f_read(&fsrc, fileCopyBuffer, sizeof(fileCopyBuffer), &br);
+    if (res != FR_OK || br == 0) {
+      copied = res == FR_OK;
+      break;
+    }
+    res = f_write(&fdst, fileCopyBuffer, br, &bw);
+    if (res != FR_OK || bw != br) {
+      copied = false;
+      break;
+    }
   }
 
-  // Close open files
   f_close(&fsrc);
-  f_close(&fdst);
-
-  return res == FR_OK;
+  const FRESULT closeResult = f_close(&fdst);
+  return copied && closeResult == FR_OK;
 }
 
 bool advFileSystem::MoveFile(const char *srcFilename,

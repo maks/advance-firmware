@@ -14,6 +14,7 @@
 #ifndef _SAMPLE_RENDER_PARAMS_H_
 #define _SAMPLE_RENDER_PARAMS_H_
 
+#include "Application/Audio/AudioSample.h"
 #include "Externals/etl/include/etl/vector.h"
 #include "Foundation/Types/Types.h"
 #include "SRPUpdaters.h"
@@ -26,9 +27,13 @@ struct renderParams {
   int32_t sampleFrameCount_;
 
   int krateCount_; // K-rate counter
-  float position_; // Position in the sample stream
-  int rendFirst_;  // position of the first sample (can be either start or loop
-                   // depending on the mode)
+  float position_; // Resident playback position
+  int32_t streamFrame_;
+  fixed streamFraction_;
+  AudioSample streamLastLeft_;
+  AudioSample streamLastRight_;
+  int rendFirst_; // position of the first sample (can be either start or loop
+                  // depending on the mode)
   int rendLoopStart_; // Loop start position
   int rendLoopEnd_;   // Loop end position
 

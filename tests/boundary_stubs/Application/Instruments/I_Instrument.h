@@ -14,9 +14,16 @@
 #include "Foundation/Types/Types.h"
 #include "Foundation/Variables/Variable.h"
 
-enum InstrumentType { IT_NONE = 0, IT_SAMPLE, IT_MIDI, IT_MSAMPLER, IT_LAST };
+enum InstrumentType {
+  IT_NONE = 0,
+  IT_SAMPLE,
+  IT_MIDI,
+  IT_MSAMPLER,
+  IT_SD_SAMPLER,
+  IT_LAST
+};
 static const char *InstrumentTypeNames[IT_LAST] = {"NONE", "SAMPLE", "MIDI",
-                                                   "MSAMPLER"};
+                                                   "MSAMPLER", "SDSAMPLER"};
 
 class I_Instrument {
 public:

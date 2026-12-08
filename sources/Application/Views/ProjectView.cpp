@@ -684,7 +684,10 @@ void ProjectView::Update(Observable &, I_ObservableData *data) {
 
 void ProjectView::OnPurge() { project_->PurgeSamples(); };
 
-void ProjectView::OnPurgeInstruments() { project_->PurgeInstruments(); };
+void ProjectView::OnPurgeInstruments() {
+  Player::GetInstance()->Kill();
+  project_->PurgeInstruments();
+}
 
 void ProjectView::OnQuit() {
   ViewEvent ve(VET_QUIT_APP);

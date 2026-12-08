@@ -47,16 +47,17 @@
 #include <nanoprintf.h>
 
 static const char *InstrumentTypeDisplayNames[IT_LAST] = {
-    "NONE",     "SAMPLE",         "SID", "FM6", "STARLOOM", "PICOSWARM", "MIDI",
-    "MSAMPLER", "ORIGINAL SAMPLE"};
+    "NONE",      "SAMPLE", "SID",      "FM6",        "STARLOOM",
+    "PICOSWARM", "MIDI",   "MSAMPLER", "SD SAMPLER", "ORIGINAL SAMPLE"};
 
-static constexpr int kMaxStandardInstrumentTypeIndex = IT_LAST - 2;
-static constexpr int kMaxLegacyInstrumentTypeIndex = IT_LAST - 1;
+static constexpr int kMaxStandardInstrumentTypeIndex = 7;
+static constexpr int kMaxQualificationInstrumentTypeIndex = 8;
+static constexpr int kMaxLegacyInstrumentTypeIndex = 9;
 static constexpr InstrumentType kDisplayIndexToInstrumentType[IT_LAST] = {
-    IT_NONE,       IT_SAMPLE_SOURCE, IT_SID,      IT_FM6,   IT_STARLOOM,
-    IT_PICO_SWARM, IT_MIDI,          IT_MSAMPLER, IT_SAMPLE};
-static constexpr int kInstrumentTypeToDisplayIndex[IT_LAST] = {0, 8, 1, 6, 2,
-                                                               3, 4, 5, 7};
+    IT_NONE,       IT_SAMPLE_SOURCE, IT_SID,      IT_FM6,        IT_STARLOOM,
+    IT_PICO_SWARM, IT_MIDI,          IT_MSAMPLER, IT_SD_SAMPLER, IT_SAMPLE};
+static constexpr int kInstrumentTypeToDisplayIndex[IT_LAST] = {0, 9, 1, 6, 2,
+                                                               3, 4, 5, 7, 8};
 
 constexpr int32_t EmbeddedSlicerGraphXOffset = SampleSlicer::GraphXOffset;
 constexpr int32_t EmbeddedSlicerGraphYOffset = 6 * CHAR_HEIGHT;
@@ -98,6 +99,11 @@ int displayIndexFromInstrumentType(InstrumentType type) {
 GraphicsLayout InstrumentView::GetGraphicsLayout() {
   static constexpr GraphicsRegion regions[] = {
       {EmbeddedSlicerGraphXOffset, EmbeddedSlicerGraphYOffset, 660, 180}};
+  static constexpr GraphicsRegion streamRegion[] = {{428, 264, 256, 120}};
+  auto *instrument = getInstrument();
+  if (instrument && instrument->GetType() == IT_SD_SAMPLER) {
+    return {streamRegion, 1};
+  }
   if (!isEmbeddedSlicerActive())
     return {nullptr, 0};
   return {regions, 1};
@@ -168,10 +174,15 @@ void InstrumentView::Reset() {
 }
 
 int InstrumentView::maxSelectableInstrumentTypeIndex() const {
-  return project_->GetInstrumentBank()
-                 ->IsLegacySampleInstrumentSelectionEnabled()
-             ? kMaxLegacyInstrumentTypeIndex
-             : kMaxStandardInstrumentTypeIndex;
+  const bool legacySamplesEnabled =
+      project_->GetInstrumentBank()->IsLegacySampleInstrumentSelectionEnabled();
+#if defined(ENABLE_SD_SAMPLER_TEST_SELECTION)
+  return legacySamplesEnabled ? kMaxLegacyInstrumentTypeIndex
+                              : kMaxQualificationInstrumentTypeIndex;
+#else
+  return legacySamplesEnabled ? kMaxLegacyInstrumentTypeIndex
+                              : kMaxStandardInstrumentTypeIndex;
+#endif
 }
 
 void InstrumentView::updateInstrumentTypeSelectionAvailability() {
@@ -277,6 +288,9 @@ void InstrumentView::onInstrumentTypeChange(bool updateUI) {
     if (old->GetType() == IT_SAMPLE_SOURCE) {
       invalidateInstrumentText();
       embeddedSlicer_.Reset();
+    }
+    if (old->GetType() == IT_SD_SAMPLER) {
+      Player::GetInstance()->Kill();
     }
     bank->releaseInstrument(viewData_->currentInstrumentID_);
   }
@@ -452,6 +466,7 @@ void InstrumentView::refreshInstrumentFields() {
   case IT_MIDI:
     fillMidiParameters();
     break;
+  case IT_SD_SAMPLER:
   case IT_SAMPLE:
     fillSampleParameters();
     break;
@@ -698,33 +713,61 @@ void InstrumentView::fillSampleParameters() {
   InstrumentBank *bank = viewData_->project_->GetInstrumentBank();
   I_Instrument *instr = bank->GetInstrument(i);
   SampleInstrument *instrument = (SampleInstrument *)instr;
-  lastSampleIndex_ = instrument->GetSampleIndex();
+  const bool streaming = instrument->GetType() == IT_SD_SAMPLER;
+  lastSampleIndex_ = streaming ? -1 : instrument->GetSampleIndex();
 
   GUIPoint position = GetAnchor();
   const int baseX = position._x;
+  const int32_t lastFrame =
+      std::max<int32_t>(instrument->GetSampleSize() - 1, 0);
 
   // offset y to account for instrument type and export/import fields
   position._y += 1;
 
-  Variable *v = instrument->FindVariable(FourCC::SampleInstrumentSample);
-  SamplePool *sp = SamplePool::GetInstance();
-  sampleIndexField_.emplace_back(
-      position, *v, sp->GetNameListSize() - 1,
-      SampleIndexField::ChangeRequest::create<
-          InstrumentView, &InstrumentView::requestSampleChange>(*this));
-  fieldList_.insert(fieldList_.end(), &sampleIndexField_.back());
+  Variable *v = nullptr;
+  if (streaming) {
+    streamPreviewCount_ = 0;
+    streamSampleLabel_ = instrument->GetSampleFileName();
+    staticField_.emplace_back(position, streamSampleLabel_.empty()
+                                            ? "No stream sample"
+                                            : streamSampleLabel_.c_str());
+    fieldList_.insert(fieldList_.end(), &staticField_.back());
+    position._y += 1;
+    if (!streamSampleLabel_.empty() && !instrument->IsInitialized()) {
+#if defined(ADV)
+      constexpr const char *status = "WAV unavailable";
+#else
+      constexpr const char *status = "Advance playback only";
+#endif
+      staticField_.emplace_back(position, status);
+      fieldList_.insert(fieldList_.end(), &staticField_.back());
+      position._y += 1;
+    }
+    sampleActionField_.emplace_back("Select WAV",
+                                    FourCC::ActionStreamSampleBrowse, position);
+    fieldList_.insert(fieldList_.end(), &sampleActionField_.back());
+    sampleActionField_.back().AddObserver(*this);
+  } else {
+    v = instrument->FindVariable(FourCC::SampleInstrumentSample);
+    SamplePool *sp = SamplePool::GetInstance();
+    sampleIndexField_.emplace_back(
+        position, *v, sp->GetNameListSize() - 1,
+        SampleIndexField::ChangeRequest::create<
+            InstrumentView, &InstrumentView::requestSampleChange>(*this));
+    fieldList_.insert(fieldList_.end(), &sampleIndexField_.back());
 
-  position._y += 1;
-  updateSliceCountLabel(sliceCountLabel_, instrument);
-  staticField_.emplace_back(position, sliceCountLabel_.c_str());
-  fieldList_.insert(fieldList_.end(), &staticField_.back());
+    position._y += 1;
+    updateSliceCountLabel(sliceCountLabel_, instrument);
+    staticField_.emplace_back(position, sliceCountLabel_.c_str());
+    fieldList_.insert(fieldList_.end(), &staticField_.back());
 
-  GUIPoint actionPos = position;
-  actionPos._x = baseX + 12;
-  sampleActionField_.emplace_back("Adjust", FourCC::ActionShowSampleSlices,
-                                  actionPos);
-  fieldList_.insert(fieldList_.end(), &sampleActionField_.back());
-  sampleActionField_.back().AddObserver(*this);
+    GUIPoint actionPos = position;
+    actionPos._x = baseX + 12;
+    sampleActionField_.emplace_back("Adjust", FourCC::ActionShowSampleSlices,
+                                    actionPos);
+    fieldList_.insert(fieldList_.end(), &sampleActionField_.back());
+    sampleActionField_.back().AddObserver(*this);
+  }
 
   position._y += 1;
   v = instrument->FindVariable(FourCC::SampleInstrumentVolume);
@@ -756,10 +799,12 @@ void InstrumentView::fillSampleParameters() {
   intVarField_.emplace_back(position, *v, "Crush: %d", 1, 0x10, 1, 4);
   fieldList_.insert(fieldList_.end(), &(*intVarField_.rbegin()));
 
-  position._y += 1;
-  v = instrument->FindVariable(FourCC::SampleInstrumentDownsample);
-  intVarField_.emplace_back(position, *v, "Downsample: %d", 0, 8, 1, 4);
-  fieldList_.insert(fieldList_.end(), &(*intVarField_.rbegin()));
+  if (!streaming) {
+    position._y += 1;
+    v = instrument->FindVariable(FourCC::SampleInstrumentDownsample);
+    intVarField_.emplace_back(position, *v, "Downsample: %d", 0, 8, 1, 4);
+    fieldList_.insert(fieldList_.end(), &(*intVarField_.rbegin()));
+  }
 
   position._y += 2;
   staticField_.emplace_back(position, "Flt Cut/Res:");
@@ -794,27 +839,29 @@ void InstrumentView::fillSampleParameters() {
 
   position._y += 1;
   v = instrument->FindVariable(FourCC::SampleInstrumentLoopMode);
-  intVarField_.emplace_back(position, *v, "Loop Mode: %s", 0, SILM_LAST - 1, 1,
+  intVarField_.emplace_back(position, *v, "Loop Mode: %s", 0,
+                            streaming ? SILM_LOOP_PINGPONG : SILM_LAST - 1, 1,
                             1);
   fieldList_.insert(fieldList_.end(), &(*intVarField_.rbegin()));
 
   position._y += 1;
   v = instrument->FindVariable(FourCC::SampleInstrumentStart);
-  bigHexVarField_.emplace_back(position, *v, 7, "Start: %7.7X", 0,
-                               instrument->GetSampleSize() - 1, 16);
+  bigHexVarField_.emplace_back(position, *v, 7, "Start: %7.7X", 0, lastFrame,
+                               16);
   fieldList_.insert(fieldList_.end(), &(*bigHexVarField_.rbegin()));
 
   position._y += 1;
   v = instrument->FindVariable(FourCC::SampleInstrumentLoopStart);
   bigHexVarField_.emplace_back(position, *v, 7, "Loop Start: %7.7X", 0,
-                               instrument->GetSampleSize() - 1, 16);
+                               lastFrame, 16);
   bigHexVarField_.back().SetTextRegion(TEXT_REGION_BODY_LOWER, 4, 19);
   fieldList_.insert(fieldList_.end(), &(*bigHexVarField_.rbegin()));
 
   position._y += 1;
   v = instrument->FindVariable(FourCC::SampleInstrumentEnd);
-  bigHexVarField_.emplace_back(position, *v, 7, "Loop End: %7.7X", 0,
-                               instrument->GetSampleSize() - 1, 16);
+  bigHexVarField_.emplace_back(
+      position, *v, 7, "Loop End: %7.7X", 0,
+      streaming && lastFrame > 0 ? lastFrame + 1 : lastFrame, 16);
   bigHexVarField_.back().SetTextRegion(TEXT_REGION_BODY_LOWER, 4, 19);
   fieldList_.insert(fieldList_.end(), &(*bigHexVarField_.rbegin()));
 
@@ -940,6 +987,10 @@ bool InstrumentView::isEmbeddedSlicerActive() const {
 }
 
 uint8_t InstrumentView::instrumentPreviewNote(I_Instrument *instrument) {
+  if (instrument && instrument->GetType() == IT_SD_SAMPLER) {
+    return static_cast<uint8_t>(
+        instrument->FindVariable(FourCC::SampleInstrumentRootNote)->GetInt());
+  }
   if (!instrument || instrument->GetType() != IT_SAMPLE_SOURCE) {
     return NOTE_C3;
   }
@@ -978,6 +1029,14 @@ bool InstrumentView::startInstrumentPreview(unsigned short mask) {
 }
 
 void InstrumentView::auditionParameterChange(FourCC parameter) {
+  I_Instrument *edited = getInstrument();
+  if (edited && edited->GetType() == IT_SD_SAMPLER &&
+      (parameter == FourCC::SampleInstrumentStart ||
+       parameter == FourCC::SampleInstrumentLoopStart ||
+       parameter == FourCC::SampleInstrumentEnd)) {
+    static_cast<SDSamplerInstrument *>(edited)->WarmBounds();
+  }
+
   Config *config = Config::GetInstance();
   if (!config || !config->IsInstrumentAuditionEnabled()) {
     return;
@@ -1840,6 +1899,67 @@ void InstrumentView::ProcessButtonMask(unsigned short mask, bool pressed) {
   }
 };
 
+void InstrumentView::drawStreamWaveform() {
+  auto *instrument = getInstrument();
+  if (!instrument || instrument->GetType() != IT_SD_SAMPLER) {
+    return;
+  }
+  auto *sampler = static_cast<SDSamplerInstrument *>(instrument);
+  const uint32_t frames = sampler->GetFrameCount();
+  if (!frames) {
+    return;
+  }
+  constexpr int32_t width = 256;
+  constexpr int32_t height = 120;
+  const auto toY = [](int16_t sample) {
+    return (32767 - static_cast<int32_t>(sample)) * (height - 1) / 65535;
+  };
+  DrawGraphicsRect(0, GUIRect(0, 0, width, height), CD_BACKGROUND);
+  constexpr int32_t bucketWidth = width / StreamPreviewBuckets;
+  for (uint32_t i = 0; i < streamPreviewCount_; ++i) {
+    const auto &bucket = streamWaveform_[i];
+    const int32_t left = i * bucketWidth;
+    DrawGraphicsRect(0,
+                     GUIRect(left, toY(bucket.maximum), left + bucketWidth,
+                             toY(bucket.minimum) + 1),
+                     CD_ACCENT);
+  }
+  const auto drawMarker = [&](uint32_t frame, ColorDefinition color) {
+    const int32_t x = uint64_t{std::min(frame, frames - 1)} * width / frames;
+    DrawGraphicsRect(0, GUIRect(x, 0, x + 1, height), color);
+  };
+  drawMarker(instrument->FindVariable(FourCC::SampleInstrumentStart)->GetInt(),
+             CD_ACCENTALT);
+  drawMarker(
+      instrument->FindVariable(FourCC::SampleInstrumentLoopStart)->GetInt(),
+      CD_HILITE2);
+  drawMarker(instrument->FindVariable(FourCC::SampleInstrumentEnd)->GetInt(),
+             CD_WARN);
+  uint32_t position = 0;
+  if (Player::GetInstance()->GetInstrumentPlaybackPosition(instrument,
+                                                           position)) {
+    drawMarker(position, CD_NORMAL);
+  }
+}
+
+void InstrumentView::updateStreamWaveform() {
+  auto *instrument = getInstrument();
+  if (!instrument || instrument->GetType() != IT_SD_SAMPLER) {
+    return;
+  }
+  if (streamPreviewCount_ < StreamPreviewBuckets &&
+      previewMode_ == PreviewMode::None &&
+      !Player::GetInstance()->IsPlaying()) {
+    auto *sampler = static_cast<SDSamplerInstrument *>(instrument);
+    auto &bucket = streamWaveform_[streamPreviewCount_];
+    if (sampler->ReadPreviewBucket(streamPreviewCount_, StreamPreviewBuckets,
+                                   bucket.minimum, bucket.maximum)) {
+      ++streamPreviewCount_;
+    }
+  }
+  drawStreamWaveform();
+}
+
 void InstrumentView::DrawView() {
   updateFM6FixedFrequencyLabel();
   Clear();
@@ -1855,6 +1975,7 @@ void InstrumentView::DrawView() {
   // Draw fields
   FieldView::Redraw();
   drawEmbeddedSlicerWaveform();
+  drawStreamWaveform();
   drawMap();
 
   I_Instrument *instr = getInstrument();
@@ -1868,6 +1989,7 @@ void InstrumentView::AnimationUpdate() {
   drawTitlebar(TEXT_REGION_HEADER, props);
   drawPowerButtonUI(props);
   embeddedSlicer_.AnimationUpdate(*this);
+  updateStreamWaveform();
   if (isDirty_) {
     ((AppWindow &)w_).SetDirty();
   }
@@ -2025,6 +2147,24 @@ void InstrumentView::Update(Observable &o, I_ObservableData *data) {
     // Switch to the InstrumentImportView
     InstrumentImportView::SetMode(InstrumentImportView::Mode::Instrument);
     ViewType vt = VT_INSTRUMENT_IMPORT;
+    ViewEvent ve(VET_SWITCH_VIEW, &vt);
+    SetChanged();
+    NotifyObservers(&ve);
+  } break;
+  case FourCC::ActionStreamSampleBrowse: {
+    stopInstrumentPreview();
+    char projectName[MAX_PROJECT_NAME_LENGTH + 1];
+    viewData_->project_->GetProjectName(projectName);
+    FileSystemPath::PathString projectDirectory, samplesDirectory;
+    if (FileSystemPath::JoinPath(PROJECTS_DIR, projectName, projectDirectory) &&
+        FileSystemPath::JoinPath(projectDirectory.c_str(),
+                                 PROJECT_STREAM_SAMPLES_DIR,
+                                 samplesDirectory) &&
+        FileSystem::GetInstance()->exists(samplesDirectory.c_str())) {
+      viewData_->importViewStartDir = samplesDirectory.c_str();
+    }
+    ImportView::SetSourceViewType(VT_INSTRUMENT);
+    ViewType vt = VT_IMPORT;
     ViewEvent ve(VET_SWITCH_VIEW, &vt);
     SetChanged();
     NotifyObservers(&ve);
@@ -2270,6 +2410,9 @@ void InstrumentView::onConfirmResetInstrument(View &, ModalView &dialog) {
     return;
   }
 
+  if (instr->GetType() == IT_SD_SAMPLER) {
+    Player::GetInstance()->Kill();
+  }
   instr->Purge();
   updateSliceCountLabel(sliceCountLabel_, instr);
 

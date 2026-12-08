@@ -197,6 +197,13 @@ bool ensureWavExtension(etl::string<MAX_INSTRUMENT_FILENAME_LENGTH> &name) {
   return true;
 }
 
+bool isManagedStreamSample(const char *path) {
+  FileSystemPath::PathString directory, leaf;
+  return FileSystemPath::DirName(path, directory) &&
+         FileSystemPath::BaseName(directory.c_str(), leaf) &&
+         leaf == PROJECT_STREAM_SAMPLES_DIR;
+}
+
 } // namespace
 
 ImportView::ImportView(GUIWindow &w, ViewData *viewData)
@@ -935,6 +942,19 @@ void ImportView::import() {
   char projName[MAX_PROJECT_NAME_LENGTH + 1];
   viewData_->project_->GetProjectName(projName);
 
+  auto *instrument =
+      viewData_->project_->GetInstrumentBank()->GetInstrument(toInstr_);
+  if (instrument->GetType() == IT_SD_SAMPLER) {
+    Player::GetInstance()->Kill();
+    if (!static_cast<SDSamplerInstrument *>(instrument)
+             ->ImportAsset(projName, samplePath.c_str())) {
+      DoModal(MessageBox::Create(*this, "Import Failed",
+                                 "Could not import stream sample", MBBF_OK));
+    }
+    isDirty_ = true;
+    return;
+  }
+
   // Check if we're in the project's sample directory
   if (inProjectSampleDir_) {
     MessageBox *mb =
@@ -1197,6 +1217,11 @@ void ImportView::setCurrentFolder(FileSystem *fs, const char *name,
 
 void ImportView::showSampleEditor(etl::string<PFILENAME_SIZE> filename,
                                   bool isProjectSample) {
+  if (isManagedStreamSample(filename.c_str())) {
+    DoModal(MessageBox::Create(*this, "SD Sampler asset",
+                               "Use the instrument to edit bounds", MBBF_OK));
+    return;
+  }
   constexpr uint16_t pcmFormat = 0x0001;
   auto file = FileSystem::GetInstance()->Open(filename.c_str(), "r");
   auto headerResult = WavHeaderWriter::ReadHeader(file.get());
@@ -1299,7 +1324,36 @@ void ImportView::onConfirmRenameSample(View &, ModalView &dialog) {
   }
 
   Player::GetInstance()->StopStreaming();
-  if (!fs->MoveFile(oldPath, newPath.c_str())) {
+  etl::vector<SDSamplerInstrument *, MAX_INSTRUMENT_COUNT> references;
+  if (isManagedStreamSample(oldPath)) {
+    auto *bank = viewData_->project_->GetInstrumentBank();
+    for (auto *instrument : bank->InstrumentsList()) {
+      if (instrument->GetType() == IT_SD_SAMPLER) {
+        auto *sampler = static_cast<SDSamplerInstrument *>(instrument);
+        if (strcasecmp(sampler->GetAssetPath(), oldPath) == 0) {
+          references.push_back(sampler);
+        }
+      }
+    }
+    if (!references.empty()) {
+      Player::GetInstance()->Kill();
+      for (auto *sampler : references) {
+        sampler->DetachAsset();
+      }
+    }
+  }
+  const bool renamed = fs->MoveFile(oldPath, newPath.c_str());
+  if (!references.empty()) {
+    char projectName[MAX_PROJECT_NAME_LENGTH + 1];
+    viewData_->project_->GetProjectName(projectName);
+    for (auto *sampler : references) {
+      if (renamed) {
+        sampler->SetAssetReference(newName.c_str());
+      }
+      sampler->ResolveAsset(projectName);
+    }
+  }
+  if (!renamed) {
     Trace::Error("PICOIMPORT: Failed to rename sample %s -> %s", oldPath,
                  newPath.c_str());
     MessageBox *mb = MessageBox::Create(*this, "Rename failed", MBBF_OK);

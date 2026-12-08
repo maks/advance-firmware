@@ -101,6 +101,23 @@ public:
   virtual void CloneFrom(I_Instrument &src) override;
 
 protected:
+  struct PlaybackBounds {
+    int32_t first = 0;
+    int32_t loopStart = 0;
+    int32_t end = 0;
+  };
+  bool StartWithBounds(int32_t channel, uint8_t note, InstrumentStartMode mode,
+                       const PlaybackBounds *bounds);
+  struct PcmSpan {
+    const int16_t *data = nullptr;
+    uint32_t begin = 0;
+    uint32_t end = 0;
+  };
+  virtual PcmSpan GetStreamSpan(int32_t channel, uint32_t frame,
+                                uint32_t protectedFrame, bool reverse) {
+    return {};
+  }
+  void SetSoundSource(SoundSource *source) { source_ = source; }
   void updateInstrumentData(bool search);
   void doTickUpdate(int channel);
   void doKRateUpdate(int channel);

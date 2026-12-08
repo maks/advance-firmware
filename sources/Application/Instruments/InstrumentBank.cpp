@@ -144,6 +144,7 @@ void InstrumentBank::RestoreContent(PersistencyDocument *doc) {
       char instype[16];
       instype[0] = '\0';
       etl::string<PFILENAME_SIZE> presetPath;
+      etl::string<PFILENAME_SIZE> streamSample;
       bool hasId = false;
       bool hasType = false;
       bool hasAttr = doc->NextAttribute();
@@ -160,6 +161,9 @@ void InstrumentBank::RestoreContent(PersistencyDocument *doc) {
         if (!strcasecmp(doc->attrname_, "PRESET")) {
           presetPath = doc->attrval_;
         }
+        if (!strcasecmp(doc->attrname_, "STREAM_SAMPLE")) {
+          streamSample = doc->attrval_;
+        }
         if (!strcasecmp(doc->attrname_, "TYPE")) {
           strncpy(instype, doc->attrval_, sizeof(instype) - 1);
           instype[sizeof(instype) - 1] = '\0';
@@ -168,6 +172,7 @@ void InstrumentBank::RestoreContent(PersistencyDocument *doc) {
           Trace::Log("INSTRUMENTBANK", "instrument type from xml:%s", instype);
 #endif
         }
+
         if (hasId && hasType) {
           break;
         }
@@ -200,6 +205,11 @@ void InstrumentBank::RestoreContent(PersistencyDocument *doc) {
           }
         }
 
+        if (instrType == IT_SD_SAMPLER && instr->GetType() == instrType) {
+          static_cast<SDSamplerInstrument *>(instr)->SetAssetReference(
+              streamSample.c_str());
+        }
+
         // Let the instrument restore its own content
         instr->RestoreContent(doc);
       }
@@ -209,6 +219,22 @@ void InstrumentBank::RestoreContent(PersistencyDocument *doc) {
 };
 
 void InstrumentBank::Init() {}
+
+void InstrumentBank::ResolveStreamSamples(const char *projectName) {
+  for (auto *instrument : instruments_) {
+    if (instrument->GetType() == IT_SD_SAMPLER) {
+      static_cast<SDSamplerInstrument *>(instrument)->ResolveAsset(projectName);
+    }
+  }
+}
+
+void InstrumentBank::DetachStreamSamples() {
+  for (auto *instrument : instruments_) {
+    if (instrument->GetType() == IT_SD_SAMPLER) {
+      static_cast<SDSamplerInstrument *>(instrument)->DetachAsset();
+    }
+  }
+}
 
 // Get the next available instance of the given Instrument type from the pool of
 // unused Instruments and assign it to the given instrument "slot id"
@@ -334,6 +360,14 @@ unsigned short InstrumentBank::GetNextAndAssignID(InstrumentType type,
     assignInstrument(id, msampler);
     return id;
   } break;
+  case IT_SD_SAMPLER: {
+    auto *sampler = instrumentPool_.create<SDSamplerInstrument>();
+    if (!sampler) {
+      return NO_MORE_INSTRUMENT;
+    }
+    assignInstrument(id, sampler);
+    return id;
+  }
   case IT_NONE:
     assignInstrument(id, &none_);
     return id;
@@ -368,6 +402,9 @@ void InstrumentBank::releaseInstrument(unsigned short id) {
     break;
   case IT_PICO_SWARM:
     instrumentPool_.destroy(static_cast<picoSwarmInstrument *>(instrument));
+    break;
+  case IT_SD_SAMPLER:
+    instrumentPool_.destroy(static_cast<SDSamplerInstrument *>(instrument));
     break;
   case IT_MSAMPLER:
     instrumentPool_.destroy(static_cast<MSamplerInstrument *>(instrument));
