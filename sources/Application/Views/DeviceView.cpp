@@ -229,8 +229,7 @@ void DeviceView::DrawView() {
   DrawRegionString(TEXT_REGION_BODY_LOWER, pos._x, pos._y, buildString.c_str(),
                    props);
   pos._x += static_cast<int16_t>(buildString.size()) + 1;
-  // TODO: Add board detection here; show the Advance board until then.
-  DrawRegionString(TEXT_REGION_BODY_LOWER, pos._x, pos._y, "Adv", props);
+  DrawRegionString(TEXT_REGION_BODY_LOWER, pos._x, pos._y, "EXP", props);
 };
 
 void DeviceView::Update(Observable &, I_ObservableData *data) {

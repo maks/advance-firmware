@@ -84,7 +84,7 @@ jobs:
     - name: Configure CMake for Advance
       shell: bash
       working-directory: ${{github.workspace}}/build-advance
-      run: cmake ../sources -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DADV=true
+      run: cmake ../sources -DCMAKE_BUILD_TYPE=$BUILD_TYPE -DADV=true -DENABLE_SD_SAMPLER_TEST_SELECTION=${{ github.ref_name == 'experimental' || github.base_ref == 'experimental' }}
 
     - name: Build Advance Firmware
       working-directory: ${{github.workspace}}/build-advance

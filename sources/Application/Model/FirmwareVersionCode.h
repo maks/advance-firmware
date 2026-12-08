@@ -10,6 +10,6 @@
 #define APPLICATION_MODEL_FIRMWARE_VERSION_CODE_H_
 
 // type, major, minor, patch (type: 0x62: beta, debug: 0x64, 0x72: release)
-#define FIRMWARE_VERSION 0x72030200
+#define FIRMWARE_VERSION 0x72040000
 
 #endif

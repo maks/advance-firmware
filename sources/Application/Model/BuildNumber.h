@@ -7,4 +7,4 @@
  * This file is part of the picoTracker firmware
  */
 
-#define BUILD_COUNT "003"
+#define BUILD_COUNT "LOCAL"
