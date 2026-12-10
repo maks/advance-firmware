@@ -126,11 +126,13 @@ void SmcMixerSurface::HandleFader(int fader, int32_t raw) {
   // cannot cause a false reset.
   if (!state.seen_ ||
       (state.hasApplied_ && (currentVolume != state.lastAppliedVolume_))) {
+#if ENABLE_USB_MIDI_DEBUG
     // Temporary debug: log fader activity so the on-device message flow and
     // pickup decisions are observable over the debug UART.
     Trace::Log("SMC", "fader %d %s raw=%d cur=%d target=%d", fader,
                state.seen_ ? "pickup-reset" : "first", raw, currentVolume,
                ProjectVolumeToFaderRaw(currentVolume));
+#endif
     state.seen_ = true;
     state.acquired_ = false;
     state.hasApplied_ = false;
@@ -149,8 +151,10 @@ void SmcMixerSurface::HandleFader(int fader, int32_t raw) {
       return;
     }
     state.acquired_ = true;
+#if ENABLE_USB_MIDI_DEBUG
     Trace::Log("SMC", "fader %d acquired raw=%d target=%d", fader, raw,
                state.targetRaw_);
+#endif
   }
 
   if (!state.hasApplied_ || (volume != state.lastAppliedVolume_)) {

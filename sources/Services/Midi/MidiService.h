@@ -27,12 +27,14 @@
 #include "MidiInDevice.h"
 #include "MidiOutDevice.h"
 #include "System/Timer/Timer.h"
+#include "UsbMidiDebugConfig.h"
 #include <string>
 
 #define MIDI_MAX_BUFFERS 20
 
 class Project;
 
+#if ENABLE_USB_MIDI_DEBUG
 // Temporary debug aid for control-surface integration testing: a snapshot of
 // the most recent USB host MIDI packet, recorded in the USB task and read by
 // the GUI task for on-screen display.
@@ -44,6 +46,7 @@ struct UsbHostMidiDebugInfo {
   uint8_t packet[4] = {};   // Raw USB-MIDI 1.0 packet bytes.
   bool decoded = false;     // True when the last packet passed validation.
 };
+#endif
 
 class MidiService : public T_Factory<MidiService>, public I_Observer {
 
@@ -98,10 +101,12 @@ public:
   //! Routes one validated complete USB host MIDI message with its port
   //! identity: bound surface first, then the ordinary RX owner.
   void OnUsbHostMidiMessage(uint8_t slot, uint8_t cable, MidiMessage &message);
+#if ENABLE_USB_MIDI_DEBUG
   //! Temporary debug: record the most recent raw USB host MIDI packet.
   void OnUsbHostMidiDebugPacket(uint8_t slot, const uint8_t packet[4],
                                 bool decoded);
   UsbHostMidiDebugInfo GetUsbHostMidiDebugInfo() const;
+#endif
   //! Resolves the ordinary/control-surface TX destination for a message that
   //! is about to be queued. Channel messages prefer a second cable where the
   //! port exposes one.
@@ -154,7 +159,9 @@ private:
   bool started_;
   bool sendSync_;
   ControlSurfaceBindings bindings_;
+#if ENABLE_USB_MIDI_DEBUG
   UsbHostMidiDebugInfo usbHostMidiDebug_;
+#endif
   // True while the previous reconcile observed a different ordinary RX owner.
   uint8_t lastOrdinaryRxSlot_;
   IControlSurface *gridSurface_;

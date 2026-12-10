@@ -481,6 +481,7 @@ extern "C" void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes) {
     uint8_t data2 = MidiMessage::UNUSED_BYTE;
     const bool decoded =
         UsbHostMidiIdentity::DecodePacket(packet, status, data1, data2);
+#if ENABLE_USB_MIDI_DEBUG
     // Temporary debug: keep the most recent raw packet for the Device screen.
     midiService->OnUsbHostMidiDebugPacket(idx, packet, decoded);
     if (!decoded) {
@@ -498,6 +499,11 @@ extern "C" void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes) {
       }
       continue;
     }
+#else
+    if (!decoded) {
+      continue;
+    }
+#endif
 
     MidiMessage message(status, data1, data2);
     midiService->OnUsbHostMidiMessage(idx, packet[0] >> 4, message);

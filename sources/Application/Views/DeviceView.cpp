@@ -35,6 +35,7 @@
 
 #define ACTION_BOOTSEL MAKE_FOURCC('B', 'O', 'O', 'T')
 
+#if ENABLE_USB_MIDI_DEBUG
 namespace {
 
 // Temporary debug aid for control-surface integration testing. Formats the
@@ -107,6 +108,7 @@ void FormatUsbHostMidiRxDebug(char *buffer, uint32_t len) {
 }
 
 } // namespace
+#endif
 
 static void BootselCallback(View &v, ModalView &dialog) {
   if (dialog.GetReturnCode() == MBL_YES) {
@@ -212,8 +214,10 @@ DeviceView::DeviceView(GUIWindow &w, ViewData *data) : FieldView(w, data) {
   fieldList_.insert(fieldList_.end(), &(*actionField_.rbegin()));
   (*actionField_.rbegin()).AddObserver(*this);
 
+#if ENABLE_USB_MIDI_DEBUG
   FormatUsbHostMidiDebug(usbMidiDebug_, sizeof(usbMidiDebug_));
   FormatUsbHostMidiRxDebug(usbMidiRxDebug_, sizeof(usbMidiRxDebug_));
+#endif
 }
 
 DeviceView::~DeviceView() {}
@@ -248,6 +252,7 @@ void DeviceView::ProcessButtonMask(unsigned short mask, bool pressed) {
 void DeviceView::AnimationUpdate() {
   ScreenView::AnimationUpdate();
 
+#if ENABLE_USB_MIDI_DEBUG
   // Temporary debug aid: refresh the USB host MIDI port table line when the
   // mount state changes.
   char next[64];
@@ -261,6 +266,7 @@ void DeviceView::AnimationUpdate() {
     memcpy(usbMidiRxDebug_, next, sizeof(usbMidiRxDebug_));
     SetDirty(true);
   }
+#endif
 
 #if defined(ADV)
   // Poll atomic USB state from the GUI task, including when playback is
@@ -298,12 +304,14 @@ void DeviceView::DrawView() {
   SetColor(CD_NORMAL);
   DrawRegionString(TEXT_REGION_BODY_LOWER, pos._x, pos._y, sohText, props);
 
+#if ENABLE_USB_MIDI_DEBUG
   // Temporary debug aids: USB host MIDI connection state and the most recent
   // raw packet. The info strip below the title is the only room left: the
   // BODY_LOWER strip holds just four normal-font rows and is fully used.
   SetColor(CD_INFO);
   DrawRegionString(TEXT_REGION_INFO, 0, 0, usbMidiRxDebug_, props);
   DrawRegionString(TEXT_REGION_INFO, 0, 1, usbMidiDebug_, props);
+#endif
 
 #if defined(ADV)
   usbStreamInactive_ =

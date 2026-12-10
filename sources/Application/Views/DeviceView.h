@@ -54,9 +54,11 @@ private:
   etl::vector<UISwatchField, 16> swatchField_;
   bool configDirty_ = false;
   bool usbStreamInactive_ = false;
+#if ENABLE_USB_MIDI_DEBUG
   // Temporary on-screen debug aids: cached USB host MIDI port table and
   // last-packet text.
   char usbMidiDebug_[64];
   char usbMidiRxDebug_[64];
+#endif
 };
 #endif

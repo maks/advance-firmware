@@ -353,6 +353,7 @@ void MidiService::OnUsbHostMidiMessage(uint8_t slot, uint8_t cable,
   }
 }
 
+#if ENABLE_USB_MIDI_DEBUG
 void MidiService::OnUsbHostMidiDebugPacket(uint8_t slot,
                                            const uint8_t packet[4],
                                            bool decoded) {
@@ -373,6 +374,7 @@ void MidiService::OnUsbHostMidiDebugPacket(uint8_t slot,
 UsbHostMidiDebugInfo MidiService::GetUsbHostMidiDebugInfo() const {
   return usbHostMidiDebug_;
 }
+#endif
 
 bool MidiService::ResolveUsbHostTxTarget(bool channelMessage, uint8_t &slot,
                                          uint32_t &mountGeneration,
