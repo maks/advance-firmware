@@ -21,6 +21,7 @@
 #include "Adapters/adv/usb/usb_utils.h"
 #include "Application/Application.h"
 #include "Application/Model/Config.h"
+#include "Application/Model/UsbHostPowerPolicy.h"
 #include "Services/Midi/MidiService.h"
 #include "System/Console/nanoprintf.h"
 #include "advEventManager.h"
@@ -66,6 +67,7 @@ static uint8_t g_eventQueueStorage[EVENT_QUEUE_LENGTH * EVENT_QUEUE_ITEM_SIZE];
 
 namespace {
 constexpr TickType_t kUsbRoleSwitchDebounceTicks = pdMS_TO_TICKS(150);
+constexpr uint32_t kUsbRoleManagerPollMs = 200;
 constexpr TickType_t kUsbRoleSwitchRetryTicks = pdMS_TO_TICKS(250);
 constexpr TickType_t kUsbHostPowerRetryTicks = pdMS_TO_TICKS(1500);
 constexpr uint8_t kUsbRhport = 0u;
@@ -84,8 +86,13 @@ struct UsbRoleSwitchController {
   TickType_t desiredChangedAtTick;
   TickType_t lastTransitionAttemptTick;
   TickType_t lastHostPowerAttemptTick;
-  bool hostPowerEnabled;
-  bool hostPowerStartupFailed;
+  // Last successfully applied charger state, kept separate from the
+  // requested policy. A failed write never counts as applied.
+  UsbHostPowerPolicy::AppliedState appliedHostPower;
+  bool hostPowerBoostEnableFailed;
+  bool hostPowerBoostDisableFailed;
+  // Latched per-connection power policy; released on detach.
+  UsbHostPowerPolicy::Session powerSession;
   bool desiredModePending;
 };
 
@@ -113,7 +120,7 @@ UsbStackMode detectActiveUsbStackMode() {
 
 UsbStackMode desiredUsbStackMode() {
   const AdvUsbTypeCStatus *status = advUsbRoleManagerGetStatus();
-  if (advUsbStatusRequestsHostPower(status)) {
+  if (advUsbStatusIsHost(status)) {
     return UsbStackMode::host;
   }
   return UsbStackMode::device;
@@ -121,14 +128,26 @@ UsbStackMode desiredUsbStackMode() {
 
 UsbRoleSwitchController makeUsbRoleSwitchController() {
   const UsbStackMode activeMode = detectActiveUsbStackMode();
+  // Early boot applies a charger state through setHostPowerEnabled(); start
+  // from that confirmed state when it exists, otherwise from unknown until
+  // this controller applies and confirms a known state.
+  UsbHostPowerPolicy::AppliedState appliedHostPower =
+      UsbHostPowerPolicy::AppliedState::Unknown;
+  if (chargerHostPowerStateIsKnown()) {
+    appliedHostPower = chargerHostPowerStateEnabled()
+                           ? UsbHostPowerPolicy::AppliedState::On
+                           : UsbHostPowerPolicy::AppliedState::Off;
+  }
   return UsbRoleSwitchController{
       .activeMode = activeMode,
       .pendingDesiredMode = activeMode,
       .desiredChangedAtTick = xTaskGetTickCount(),
       .lastTransitionAttemptTick = 0,
       .lastHostPowerAttemptTick = 0,
-      .hostPowerEnabled = false,
-      .hostPowerStartupFailed = false,
+      .appliedHostPower = appliedHostPower,
+      .hostPowerBoostEnableFailed = false,
+      .hostPowerBoostDisableFailed = false,
+      .powerSession = {.active = false, .latchedEnabled = false},
       .desiredModePending = false,
   };
 }
@@ -159,6 +178,7 @@ bool transitionUsbStackToHost() {
   }
 
   suppressDwc2OtgInt();
+  Trace::Log("USBROLE", "TinyUSB host stack init ok");
   return true;
 }
 
@@ -200,77 +220,118 @@ bool transitionUsbStackToDevice() {
 }
 
 void serviceUsbRoleSwitchController(UsbRoleSwitchController &controller) {
-  const auto applyHostPowerForDesiredMode =
-      [&controller](UsbStackMode desiredMode,
-                    bool clearFailureStateOnNoop) -> bool {
-    const bool shouldEnableHostPower = desiredMode == UsbStackMode::host;
-    if (controller.hostPowerEnabled == shouldEnableHostPower) {
-      if (clearFailureStateOnNoop) {
-        controller.hostPowerStartupFailed = false;
+  // Publish a task-safe snapshot of the power state for the Devices screen.
+  const auto publishPowerStatus = [&controller]() {
+    const UsbHostPowerStatus status = {
+        .policyRequested = UsbHostPowerPolicy::GetRequested(),
+        .appliedKnown = (controller.appliedHostPower !=
+                         UsbHostPowerPolicy::AppliedState::Unknown),
+        .appliedOn = (controller.appliedHostPower ==
+                      UsbHostPowerPolicy::AppliedState::On),
+        .boostEnableFailed = controller.hostPowerBoostEnableFailed,
+        .boostDisableFailed = controller.hostPowerBoostDisableFailed,
+    };
+    usbHostRecordPowerStatus(status);
+  };
+
+  controller.activeMode = detectActiveUsbStackMode();
+  // The desired stack mode follows the cable role only; the boost policy is
+  // applied separately below.
+  const UsbStackMode desiredMode = desiredUsbStackMode();
+  const bool cableIsHost = (desiredMode == UsbStackMode::host);
+
+  // Latch the requested power policy when a host session starts and retain
+  // it through enumeration and any retry for that attachment. Release it on
+  // detach so the device-mode path keeps boost off with charging available.
+  if (cableIsHost && !controller.powerSession.active) {
+    UsbHostPowerPolicy::SessionBegin(controller.powerSession,
+                                     UsbHostPowerPolicy::GetRequested());
+    Trace::Log("USBROLE", "host session start latched power=%u",
+               controller.powerSession.latchedEnabled ? 1u : 0u);
+  } else if (!cableIsHost && controller.powerSession.active) {
+    Trace::Log("USBROLE", "host session end releasing latched power");
+    UsbHostPowerPolicy::SessionEnd(controller.powerSession);
+  }
+
+  const bool desiredBoost =
+      UsbHostPowerPolicy::SessionBoostDesired(controller.powerSession);
+
+  // Apply the charger state the policy requests. Returns true once the
+  // applied state matches the policy so callers may proceed. Retries reuse
+  // the existing interval so the charger is not written or logged on every
+  // USB task iteration.
+  const auto syncHostPower = [&controller, desiredBoost,
+                              &publishPowerStatus]() -> bool {
+    if (UsbHostPowerPolicy::MatchesDesired(controller.appliedHostPower,
+                                           desiredBoost)) {
+      // A previously failed attempt is stale once the applied state matches
+      // the policy again (for example, after a detach released the session).
+      if (controller.hostPowerBoostEnableFailed ||
+          controller.hostPowerBoostDisableFailed) {
+        controller.hostPowerBoostEnableFailed = false;
+        controller.hostPowerBoostDisableFailed = false;
         usbHostSetStartupFailed(false);
       }
       return true;
     }
 
-    const TickType_t now = xTaskGetTickCount();
-    if (shouldEnableHostPower && (controller.lastHostPowerAttemptTick != 0) &&
-        ((now - controller.lastHostPowerAttemptTick) <
+    const TickType_t tick = xTaskGetTickCount();
+    if ((controller.lastHostPowerAttemptTick != 0) &&
+        ((tick - controller.lastHostPowerAttemptTick) <
          kUsbHostPowerRetryTicks)) {
       return false;
     }
 
-    if (!setHostPowerEnabled(shouldEnableHostPower)) {
+    if (!setHostPowerEnabled(desiredBoost)) {
       controller.lastHostPowerAttemptTick = xTaskGetTickCount();
-      controller.hostPowerStartupFailed = shouldEnableHostPower;
-      usbHostSetStartupFailed(shouldEnableHostPower);
-      Trace::Error("USBROLE: failed to set host power enabled=%u",
-                   shouldEnableHostPower ? 1u : 0u);
+      controller.hostPowerBoostEnableFailed = desiredBoost;
+      controller.hostPowerBoostDisableFailed = !desiredBoost;
+      usbHostSetStartupFailed(desiredBoost);
+      Trace::Error("USBROLE: charger write failed host power=%u "
+                   "enable_failed=%u disable_failed=%u",
+                   desiredBoost ? 1u : 0u,
+                   controller.hostPowerBoostEnableFailed ? 1u : 0u,
+                   controller.hostPowerBoostDisableFailed ? 1u : 0u);
+      logHostPowerDiagnostics(desiredBoost ? "host-enable"
+                                           : "host-disable-fail");
       return false;
     }
 
-    controller.hostPowerEnabled = shouldEnableHostPower;
     controller.lastHostPowerAttemptTick = 0;
-    controller.hostPowerStartupFailed = false;
+    controller.appliedHostPower = desiredBoost
+                                      ? UsbHostPowerPolicy::AppliedState::On
+                                      : UsbHostPowerPolicy::AppliedState::Off;
+    controller.hostPowerBoostEnableFailed = false;
+    controller.hostPowerBoostDisableFailed = false;
     usbHostSetStartupFailed(false);
-    Trace::Log("USBROLE", "host power %s",
-               shouldEnableHostPower ? "enabled" : "disabled");
-    logHostPowerDiagnostics(shouldEnableHostPower ? "host-enable"
-                                                  : "host-disable");
+    Trace::Log("USBROLE", "host power %s applied", desiredBoost ? "on" : "off");
+    logHostPowerDiagnostics(desiredBoost ? "host-enable" : "host-disable");
     return true;
   };
 
-  controller.activeMode = detectActiveUsbStackMode();
-  const UsbStackMode desiredMode = desiredUsbStackMode();
-  const TickType_t now = xTaskGetTickCount();
-
-  if ((desiredMode == UsbStackMode::host) && !controller.hostPowerEnabled &&
-      (controller.activeMode != UsbStackMode::disconnected) &&
-      !controller.desiredModePending) {
-    Trace::Log("USBROLE", "usb_task prepare host active=%s",
-               usbStackModeToString(controller.activeMode));
-    if (!transitionUsbStackToDisconnected()) {
-      return;
-    }
-    controller.activeMode = detectActiveUsbStackMode();
-    controller.lastTransitionAttemptTick = 0;
-    return;
-  }
-
-  if (desiredMode == controller.activeMode) {
-    if (!applyHostPowerForDesiredMode(desiredMode, true)) {
-      return;
-    }
+  // Clear pending work when the cable role changed: a detach during the
+  // debounce interval or a power retry cancels that host attempt.
+  if (controller.desiredModePending &&
+      (controller.pendingDesiredMode != desiredMode)) {
+    Trace::Log("USBROLE", "usb_task role change cancels pending %s",
+               usbStackModeToString(controller.pendingDesiredMode));
     controller.desiredModePending = false;
     controller.lastTransitionAttemptTick = 0;
+  }
+
+  const TickType_t now = xTaskGetTickCount();
+
+  if (desiredMode == controller.activeMode) {
+    // Steady state: keep the applied charger state matching the policy, but
+    // never start a stack transition.
+    (void)syncHostPower();
+    controller.desiredModePending = false;
+    controller.lastTransitionAttemptTick = 0;
+    publishPowerStatus();
     return;
   }
 
-  if (!controller.desiredModePending ||
-      (controller.pendingDesiredMode != desiredMode)) {
-    if (!applyHostPowerForDesiredMode(desiredMode,
-                                      desiredMode != UsbStackMode::host)) {
-      return;
-    }
+  if (!controller.desiredModePending) {
     controller.pendingDesiredMode = desiredMode;
     controller.desiredChangedAtTick = now;
     controller.lastTransitionAttemptTick = 0;
@@ -278,10 +339,42 @@ void serviceUsbRoleSwitchController(UsbRoleSwitchController &controller) {
     Trace::Log("USBROLE", "usb_task debounce start active=%s desired=%s",
                usbStackModeToString(controller.activeMode),
                usbStackModeToString(desiredMode));
+    publishPowerStatus();
+    return;
+  }
+
+  // Pre-host preparation is tied to the pending stack transition, not to
+  // the boost state: an intentional boost-off must not cause a
+  // disconnect/restart loop.
+  if ((controller.pendingDesiredMode == UsbStackMode::host) &&
+      (controller.activeMode == UsbStackMode::device)) {
+    Trace::Log("USBROLE", "usb_task prepare host active=%s",
+               usbStackModeToString(controller.activeMode));
+    if (!transitionUsbStackToDisconnected()) {
+      return;
+    }
+    controller.activeMode = detectActiveUsbStackMode();
+    controller.lastTransitionAttemptTick = 0;
+    publishPowerStatus();
     return;
   }
 
   if ((now - controller.desiredChangedAtTick) < kUsbRoleSwitchDebounceTicks) {
+    publishPowerStatus();
+    return;
+  }
+
+  // Apply the requested charger state before the stack transition. For
+  // unpowered host mode this requires a successful boost-off write before
+  // the host stack starts; an unknown state is applied and confirmed here.
+  if (!syncHostPower()) {
+    publishPowerStatus();
+    return;
+  }
+
+  if ((desiredMode == UsbStackMode::host) &&
+      !UsbHostPowerPolicy::HostStartupAllowed(controller.appliedHostPower,
+                                              desiredBoost)) {
     return;
   }
 
@@ -292,9 +385,9 @@ void serviceUsbRoleSwitchController(UsbRoleSwitchController &controller) {
   }
 
   controller.lastTransitionAttemptTick = now;
-  Trace::Log("USBROLE", "usb_task transition active=%s desired=%s",
+  Trace::Log("USBROLE", "usb_task transition active=%s desired=%s boost=%u",
              usbStackModeToString(controller.activeMode),
-             usbStackModeToString(desiredMode));
+             usbStackModeToString(desiredMode), desiredBoost ? 1u : 0u);
 
   const bool switched = (desiredMode == UsbStackMode::host)
                             ? transitionUsbStackToHost()
@@ -311,6 +404,7 @@ void serviceUsbRoleSwitchController(UsbRoleSwitchController &controller) {
     controller.desiredModePending = false;
     controller.lastTransitionAttemptTick = 0;
   }
+  publishPowerStatus();
 }
 } // namespace
 
@@ -541,7 +635,19 @@ void ProcessEvent(void *) {
 void USBDevice(void *) {
   UsbRoleSwitchController controller = makeUsbRoleSwitchController();
   UBaseType_t taskPriority = tskIDLE_PRIORITY + 2;
+  TickType_t lastRoleServiceTick = xTaskGetTickCount();
   for (;;) {
+    // The FUSB303 interrupt event can be dropped when the UI event queue is
+    // full, which would otherwise leave the cable role stale and keep a
+    // released host session (and its latched power) stuck. The FUSB303 keeps
+    // its interrupt asserted until cleared, so this periodic refresh also
+    // recovers missed edges.
+    const TickType_t roleTick = xTaskGetTickCount();
+    if ((roleTick - lastRoleServiceTick) >=
+        pdMS_TO_TICKS(kUsbRoleManagerPollMs)) {
+      lastRoleServiceTick = roleTick;
+      advUsbRoleManagerService();
+    }
     serviceUsbRoleSwitchController(controller);
     // Device isochronous packets must be re-armed ahead of mixer preparation
     // (priority 6). Host/disconnected modes retain their existing priority.

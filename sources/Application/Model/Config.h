@@ -33,6 +33,7 @@ public:
   void ProcessArguments(int argc, char **argv);
   bool Save();
   bool IsInstrumentAuditionEnabled();
+  bool IsUsbHostPowerEnabled();
 
   // Methods for handling color variables and themes
   void WriteColorVariables(tinyxml2::XMLPrinter *printer);
@@ -46,7 +47,7 @@ public:
   void ResetTheme();
 
 private:
-  etl::vector<Variable *, 28> variables_;
+  etl::vector<Variable *, 29> variables_;
   // Config variables (kept as members to avoid heap allocation)
   WatchedVariable background_;
   WatchedVariable foreground_;
@@ -75,6 +76,7 @@ private:
   WatchedVariable recordSource_;
   WatchedVariable recordLineGain_;
   WatchedVariable recordMicGain_;
+  WatchedVariable usbHostPower_;
 
   void SaveContent(tinyxml2::XMLPrinter *printer);
   void useDefaultConfig();

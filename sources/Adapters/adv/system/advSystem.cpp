@@ -140,8 +140,16 @@ void advSystem::Boot() {
     Trace::Error("USBROLE: detector init failed");
     (void)setHostPowerEnabled(false);
   } else {
-    (void)setHostPowerEnabled(
-        advUsbStatusRequestsHostPower(advUsbRoleManagerGetStatus()));
+    // Apply the same policy as the USB task: boost only for a host cable
+    // role with the USB host power setting on. The persisted config is
+    // already loaded here because MidiService and Audio installation above
+    // construct Config before this point.
+    const bool hostPowerRequested =
+        advUsbStatusIsHost(advUsbRoleManagerGetStatus()) &&
+        Config::GetInstance()->IsUsbHostPowerEnabled();
+    const bool applied = setHostPowerEnabled(hostPowerRequested);
+    Trace::Log("USBROLE", "boot host power policy requested=%u applied=%u",
+               hostPowerRequested ? 1u : 0u, applied ? 1u : 0u);
   }
 
   eventManager_ = I_GUIWindowFactory::GetInstance()->GetEventManager();

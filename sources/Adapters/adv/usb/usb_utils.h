@@ -49,10 +49,25 @@ void pumpUSBMidiTxQueue(void);
 void handleUSBInterrupts();
 void resetUSBMidiSoftwareState(void);
 bool usbHostMidiMounted(void);
+bool usbHostDeviceAttached(void);
 bool usbHostDeviceEnumerated(void);
 bool usbHostEnumerationTimedOut(void);
 bool usbHostStartupFailed(void);
 void usbHostSetStartupFailed(bool failed);
+
+// Task-safe snapshot of the requested and applied host power state, written
+// by the USB control path and read by the Devices screen. Charger I2C reads
+// never happen on the UI path.
+struct UsbHostPowerStatus {
+  bool policyRequested;
+  bool appliedKnown;
+  bool appliedOn;
+  bool boostEnableFailed;
+  bool boostDisableFailed;
+};
+
+void usbHostRecordPowerStatus(const UsbHostPowerStatus &status);
+UsbHostPowerStatus usbHostGetPowerStatus(void);
 uint32_t usbHostMidiDroppedTxCount(void);
 void suppressDwc2OtgInt(void);
 

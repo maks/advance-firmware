@@ -25,6 +25,7 @@
 #include "task.h"
 #include "tusb.h"
 
+#include <atomic>
 #include <string.h>
 
 namespace {
@@ -64,6 +65,15 @@ TickType_t g_usbHostAttachTick = 0;
 bool g_usbHostEnumerationTimedOut = false;
 bool g_usbHostStartupFailed = false;
 
+// Power state snapshot storage: written by the USB control task, read by the
+// GUI task. Each field is an independent atomic, so readers never observe a
+// torn struct.
+std::atomic<bool> g_usbHostPowerPolicyRequested{false};
+std::atomic<bool> g_usbHostPowerAppliedKnown{false};
+std::atomic<bool> g_usbHostPowerAppliedOn{false};
+std::atomic<bool> g_usbHostPowerBoostEnableFailed{false};
+std::atomic<bool> g_usbHostPowerBoostDisableFailed{false};
+
 DWTProfileStats gUsbMidiQueueProfile = {
     .name_ = "usb midi q",
     .printLast_ = true,
@@ -98,8 +108,8 @@ void noteUsbHostRemove() {
 void updateUsbHostEnumerationTimeoutState() {
   if (tuh_inited()) {
     const AdvUsbTypeCStatus *status = advUsbRoleManagerGetStatus();
-    const bool physicallyAttached = advUsbStatusRequestsHostPower(status) &&
-                                    (status != nullptr) && status->attached;
+    const bool physicallyAttached =
+        (status != nullptr) && advUsbStatusIsHost(status) && status->attached;
 
     if (physicallyAttached && !g_usbHostDeviceAttached) {
       noteUsbHostAttach(false);
@@ -563,6 +573,8 @@ bool usbHostMidiMounted() {
 
 bool usbHostModeActive() { return tuh_inited(); }
 
+bool usbHostDeviceAttached() { return tuh_inited() && g_usbHostDeviceAttached; }
+
 bool usbHostDeviceEnumerated() {
   return tuh_inited() && g_usbHostDeviceEnumerated;
 }
@@ -576,5 +588,24 @@ bool usbHostEnumerationTimedOut() {
 bool usbHostStartupFailed() { return g_usbHostStartupFailed; }
 
 void usbHostSetStartupFailed(bool failed) { g_usbHostStartupFailed = failed; }
+
+void usbHostRecordPowerStatus(const UsbHostPowerStatus &status) {
+  g_usbHostPowerPolicyRequested.store(status.policyRequested);
+  g_usbHostPowerAppliedKnown.store(status.appliedKnown);
+  g_usbHostPowerAppliedOn.store(status.appliedOn);
+  g_usbHostPowerBoostEnableFailed.store(status.boostEnableFailed);
+  g_usbHostPowerBoostDisableFailed.store(status.boostDisableFailed);
+}
+
+UsbHostPowerStatus usbHostGetPowerStatus(void) {
+  const UsbHostPowerStatus status = {
+      .policyRequested = g_usbHostPowerPolicyRequested.load(),
+      .appliedKnown = g_usbHostPowerAppliedKnown.load(),
+      .appliedOn = g_usbHostPowerAppliedOn.load(),
+      .boostEnableFailed = g_usbHostPowerBoostEnableFailed.load(),
+      .boostDisableFailed = g_usbHostPowerBoostDisableFailed.load(),
+  };
+  return status;
+}
 
 uint32_t usbHostMidiDroppedTxCount() { return g_usbMidiTxDroppedItems; }

@@ -12,6 +12,8 @@
 #include "main.h"
 #include "tim.h"
 
+#include <atomic>
+
 namespace {
 constexpr uint16_t kFusb303I2cAddress = 0x21u << 1;
 
@@ -55,6 +57,12 @@ struct AdvUsbRoleManagerState {
   bool ready;
   AdvUsbTypeCStatus status;
 };
+
+// Guards the I2C transaction sequence: the interrupt path services from the
+// GUI task while the periodic path runs in the USB task. A skipped call is
+// safe because the FUSB303 keeps its interrupt asserted until cleared and
+// the periodic service re-reads the status.
+std::atomic<bool> g_serviceBusy{false};
 
 AdvUsbRoleManagerState g_state = {
     .ready = false,
@@ -233,6 +241,7 @@ void traceStateChange(const AdvUsbTypeCStatus &previous,
                       const AdvUsbTypeCStatus &next, const char *reason) {
   if (previous.attached == next.attached && previous.source == next.source &&
       previous.sink == next.sink && previous.orient == next.orient &&
+      previous.vbusOk == next.vbusOk &&
       previous.cableState == next.cableState && previous.fault == next.fault &&
       previous.remedy == next.remedy && next.interruptCause == 0) {
     return;
@@ -247,13 +256,14 @@ void traceStateChange(const AdvUsbTypeCStatus &previous,
     errorRec = " [FAULT_STAT]";
   }
 
-  Trace::Debug("%s state=%s attach=%u source=%u sink=%u orient=%s fault=%u "
-               "remedy=%u type=0x%02x status=0x%02x cause=0x%04x%s",
+  Trace::Debug("%s state=%s attach=%u source=%u sink=%u vbus=%u orient=%s "
+               "fault=%u remedy=%u type=0x%02x status=0x%02x cause=0x%04x%s",
                reason, cableStateToString(next.cableState),
                next.attached ? 1u : 0u, next.source ? 1u : 0u,
-               next.sink ? 1u : 0u, orientationToString(next.orient),
-               next.fault ? 1u : 0u, next.remedy ? 1u : 0u, next.type,
-               next.status, next.interruptCause, errorRec);
+               next.sink ? 1u : 0u, next.vbusOk ? 1u : 0u,
+               orientationToString(next.orient), next.fault ? 1u : 0u,
+               next.remedy ? 1u : 0u, next.type, next.status,
+               next.interruptCause, errorRec);
 }
 
 bool refreshStatus(const char *reason) {
@@ -364,10 +374,20 @@ void advUsbRoleManagerService(void) {
     return;
   }
 
-  if (!clearInterruptRegisters(g_state.status)) {
+  // The interrupt event that triggers this service can be dropped when the
+  // UI event queue is full, so a caller in the USB task also refreshes
+  // periodically. Never run two I2C transaction sequences at once; the
+  // skipped caller is covered by the periodic refresh.
+  bool expected = false;
+  if (!g_serviceBusy.compare_exchange_strong(expected, true)) {
     return;
   }
-  (void)refreshStatus("interrupt");
+
+  if (clearInterruptRegisters(g_state.status)) {
+    (void)refreshStatus("interrupt");
+  }
+
+  g_serviceBusy.store(false);
 }
 
 bool advUsbRoleManagerIsReady(void) { return g_state.ready; }

@@ -467,6 +467,7 @@ struct FourCC {
     VarAudioOutput,
     // Keep new persisted IDs at the end so existing numeric IDs do not move.
     VarLineInMixLevel,
+    VarUsbHostPower,
   };
   ETL_DECLARE_ENUM_TYPE(FourCC, uint16_t)
   // Not all enums need reflection. Only cases where we need reflection is the
@@ -683,6 +684,7 @@ struct FourCC {
   ETL_ENUM_TYPE(VarImportResampler, "IMPORTRESAMP")
   ETL_ENUM_TYPE(VarAudioOutput, "AUDIOOUTPUT")
   ETL_ENUM_TYPE(VarLineInMixLevel, "lineinmix")
+  ETL_ENUM_TYPE(VarUsbHostPower, "USBHOSTPOWER")
   ETL_ENUM_TYPE(VoiceOverdrive, "voice drive")
   ETL_ENUM_TYPE(VoiceBandpassCutoff, "voice base")
   ETL_ENUM_TYPE(VoiceBandpassResonance, "voice bw res")

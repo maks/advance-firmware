@@ -110,6 +110,11 @@ static inline uint8_t chargerNtcFaultFromReg09(uint8_t reg09) {
 bool startCharging(void);
 bool stopCharging(void);
 bool setHostPowerEnabled(bool enabled);
+// Task-safe view of the last successfully applied host-power state. The USB
+// role controller uses this so boot never assumes boost is off when an early
+// write already enabled it, and a failed write never counts as applied.
+bool chargerHostPowerStateIsKnown(void);
+bool chargerHostPowerStateEnabled(void);
 void logHostPowerDiagnostics(const char *reason);
 void powerOff();
 void configureCharger(void);

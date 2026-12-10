@@ -23,6 +23,7 @@
 #include "System/FileSystem/I_File.h"
 #include "System/FileSystem/PathUtils.h"
 #include "ThemeConstants.h"
+#include "UsbHostPowerPolicy.h"
 #include "Variable.h"
 #include <stdlib.h>
 
@@ -105,6 +106,7 @@ static const char *midiSendSync[2] = {"Off", "Send"};
 static const char *midiClockSyncOptions[2] = {"Internal", "External"};
 static const char *remoteUIOnOff[2] = {"Off", "On"};
 static const char *instrumentAuditionOnOff[2] = {"Off", "On"};
+static const char *usbHostPowerOptions[2] = {"Off", "On"};
 static const char *midiControlSurfaceOptions[2] = {"Off", "Auto"};
 static const char *importResamplerOptions[] = {"None", "Linear", "Sinc",
                                                "Sinc HQ"};
@@ -128,6 +130,9 @@ constexpr int DEFAULT_MIDI_CONTROL_SURFACE = 0x0;
 constexpr int DEFAULT_MIDISYNC = 0x0;
 constexpr int DEFAULT_REMOTEUI = 0x1;
 constexpr int DEFAULT_INSTRUMENT_AUDITION = 0x1;
+// USB host power defaults to On so older config files, missing values, and
+// invalid values keep the powered USB host behaviour.
+constexpr int DEFAULT_USB_HOST_POWER = 0x1;
 constexpr int DEFAULT_BACKLIGHT_LEVEL = 0xFF; // Default to max brightness (255)
 constexpr int DEFAULT_REC_SOURCE = 0x0;
 constexpr int DEFAULT_RECORD_LINE_GAIN_DB = 0;
@@ -146,6 +151,11 @@ int NormalizeImportResamplerValue(int value) {
 
 int NormalizeMidiControlSurfaceValue(int value) {
   return value <= 0 ? 0 : 1;
+}
+
+int NormalizeUsbHostPowerValue(int value) {
+  // Only Off (0) is a valid alternative; anything else falls back to On.
+  return (value < 0) || (value > 1) ? DEFAULT_USB_HOST_POWER : value;
 }
 
 // Use a struct to define parameter information
@@ -342,6 +352,12 @@ static const ConfigParam configParams[] = {
      nullptr,
      0,
      false},
+    {"USBHOSTPOWER",
+     {.intValue = DEFAULT_USB_HOST_POWER},
+     FourCC::VarUsbHostPower,
+     usbHostPowerOptions,
+     2,
+     false},
 };
 
 Config::Config()
@@ -391,7 +407,9 @@ Config::Config()
                    DEFAULT_AUDIO_OUTPUT),
       recordSource_(FourCC::VarRecordSource, recordSourceOptions, 4, 1),
       recordLineGain_(FourCC::VarRecordLineGain, DEFAULT_RECORD_LINE_GAIN_DB),
-      recordMicGain_(FourCC::VarRecordMicGain, DEFAULT_RECORD_MIC_GAIN_DB) {
+      recordMicGain_(FourCC::VarRecordMicGain, DEFAULT_RECORD_MIC_GAIN_DB),
+      usbHostPower_(FourCC::VarUsbHostPower, usbHostPowerOptions, 2,
+                    DEFAULT_USB_HOST_POWER) {
 
   variables_.push_back(&background_);
   variables_.push_back(&foreground_);
@@ -420,6 +438,7 @@ Config::Config()
   variables_.push_back(&recordSource_);
   variables_.push_back(&recordLineGain_);
   variables_.push_back(&recordMicGain_);
+  variables_.push_back(&usbHostPower_);
 
   PersistencyDocument doc;
 
@@ -482,6 +501,8 @@ Config::Config()
                 value = NormalizeImportResamplerValue(value);
               } else if (param.fourcc == FourCC::VarMidiControlSurface) {
                 value = NormalizeMidiControlSurfaceValue(value);
+              } else if (param.fourcc == FourCC::VarUsbHostPower) {
+                value = NormalizeUsbHostPowerValue(value);
               }
               var->SetInt(value);
               Trace::Log("CONFIG", "Set %s = %s", param.name, doc.attrval_);
@@ -495,12 +516,21 @@ Config::Config()
     elem = doc.NextSibling();
   }
   Trace::Log("CONFIG", "Loaded successfully");
+
+  // Hand the persisted USB host power policy to the USB control path through
+  // the task-safe atomic. The default (true) already matches older files,
+  // missing values, and invalid values.
+  UsbHostPowerPolicy::SetRequested(usbHostPower_.GetBool());
 }
 
 Config::~Config() {}
 
 bool Config::IsInstrumentAuditionEnabled() {
   return instrumentAudition_.GetBool();
+}
+
+bool Config::IsUsbHostPowerEnabled() {
+  return usbHostPower_.GetBool();
 }
 
 bool Config::Save() {

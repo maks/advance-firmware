@@ -482,6 +482,18 @@ bool stopCharging(void) {
   return true;
 }
 
+namespace {
+// Last successfully applied host-power state. Only a confirmed successful
+// write (and, when enabling, confirmed OTG status) marks the rail known; a
+// failed write never counts as having switched it.
+bool g_hostPowerAppliedKnown = false;
+bool g_hostPowerAppliedEnabled = false;
+} // namespace
+
+bool chargerHostPowerStateIsKnown(void) { return g_hostPowerAppliedKnown; }
+
+bool chargerHostPowerStateEnabled(void) { return g_hostPowerAppliedEnabled; }
+
 bool setHostPowerEnabled(bool enabled) {
   uint8_t value = chargerHostPowerReg01Value(enabled);
   const HAL_StatusTypeDef status = AdvI2C_Mem_Write(
@@ -495,6 +507,8 @@ bool setHostPowerEnabled(bool enabled) {
   Trace::Log("CHARGER", "Host power %s: REG01=0x%02X",
              enabled ? "enabled" : "disabled", value);
   if (!enabled) {
+    g_hostPowerAppliedKnown = true;
+    g_hostPowerAppliedEnabled = false;
     return true;
   }
 
@@ -509,6 +523,8 @@ bool setHostPowerEnabled(bool enabled) {
     if (!readHostPowerPollStatus(current)) {
       Trace::Error("CHARGER host power poll failed at %lu ms",
                    static_cast<unsigned long>(elapsedMs));
+      // The enabling write was confirmed but the rail state is unverified.
+      g_hostPowerAppliedKnown = false;
       return false;
     }
 
@@ -524,14 +540,23 @@ bool setHostPowerEnabled(bool enabled) {
     }
 
     if (chargerVbusStatusIsOtg(current.reg08)) {
+      g_hostPowerAppliedKnown = true;
+      g_hostPowerAppliedEnabled = true;
       return true;
     }
   }
 
   uint8_t disabledValue = chargerHostPowerReg01Value(false);
-  (void)AdvI2C_Mem_Write(&hi2c4, BQ25601_I2C_ADDR << 1, BQ25601_CHARGING_REG,
-                         I2C_MEMADD_SIZE_8BIT, &disabledValue, 1,
-                         I2C_TRANSFER_TIMEOUT_MS);
+  const HAL_StatusTypeDef disableStatus = AdvI2C_Mem_Write(
+      &hi2c4, BQ25601_I2C_ADDR << 1, BQ25601_CHARGING_REG, I2C_MEMADD_SIZE_8BIT,
+      &disabledValue, 1, I2C_TRANSFER_TIMEOUT_MS);
+  if (disableStatus == HAL_OK) {
+    g_hostPowerAppliedKnown = true;
+    g_hostPowerAppliedEnabled = false;
+  } else {
+    // Even the recovery write failed; treat the rail state as unknown.
+    g_hostPowerAppliedKnown = false;
+  }
   logHostPowerDiagnostics("startup-timeout");
   return false;
 }

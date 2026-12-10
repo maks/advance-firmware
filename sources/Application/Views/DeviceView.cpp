@@ -15,10 +15,12 @@
 #if defined(ADV)
 #include "Adapters/adv/audio/tlv320aic3204.h"
 #include "Adapters/adv/usb/usb_audio_handoff.h"
+#include "Adapters/adv/usb/usb_utils.h"
 #endif
 #include "Application/AppWindow.h"
 #include "Application/Model/FirmwareVersion.h"
 #include "Application/Model/Scale.h"
+#include "Application/Model/UsbHostPowerPolicy.h"
 #include "Application/Persistency/PersistencyService.h"
 #include "Application/Utils/char.h"
 #include "Application/Views/ModalDialogs/MessageBox.h"
@@ -107,6 +109,37 @@ void FormatUsbHostMidiRxDebug(char *buffer, uint32_t len) {
   }
 }
 
+#if defined(ADV)
+// Temporary debug aid: formats the requested and applied host power state
+// plus the host lifecycle stage, e.g. "pwr on/0 wait" (requested on, applied
+// off, waiting for attach). Applied is shown as 1/0/? for on/off/unknown.
+void FormatUsbHostPowerDebug(char *buffer, uint32_t len) {
+  const UsbHostPowerStatus power = usbHostGetPowerStatus();
+
+  const char *stage;
+  if (power.boostDisableFailed) {
+    stage = "chgF";
+  } else if (power.boostEnableFailed) {
+    stage = "pwrF";
+  } else if (!usbHostModeActive()) {
+    stage = "idle";
+  } else if (usbHostMidiMounted()) {
+    stage = "midi";
+  } else if (usbHostEnumerationTimedOut()) {
+    stage = "T/O";
+  } else if (usbHostDeviceEnumerated()) {
+    stage = "enum";
+  } else {
+    stage = "wait";
+  }
+
+  const char applied =
+      !power.appliedKnown ? '?' : (power.appliedOn ? '1' : '0');
+  npf_snprintf(buffer, len, "pwr %s/%c %s",
+               power.policyRequested ? "on" : "off", applied, stage);
+}
+#endif
+
 } // namespace
 #endif
 
@@ -151,6 +184,13 @@ DeviceView::DeviceView(GUIWindow &w, ViewData *data) : FieldView(w, data) {
   v = config->FindVariable(FourCC::VarMidiInputDevice);
   intVarField_.emplace_back(position, *v, "Input Device: %s", 0,
                             v->GetListSize() - 1, 1, 1);
+  fieldList_.insert(fieldList_.end(), &(*intVarField_.rbegin()));
+  (*intVarField_.rbegin()).AddObserver(*this);
+
+  position._y += 1;
+  v = config->FindVariable(FourCC::VarUsbHostPower);
+  // Changes apply at the next physical connection or reboot.
+  intVarField_.emplace_back(position, *v, "USB Host Pwr: %s", 0, 1, 1, 1);
   fieldList_.insert(fieldList_.end(), &(*intVarField_.rbegin()));
   (*intVarField_.rbegin()).AddObserver(*this);
 
@@ -217,6 +257,9 @@ DeviceView::DeviceView(GUIWindow &w, ViewData *data) : FieldView(w, data) {
 #if ENABLE_USB_MIDI_DEBUG
   FormatUsbHostMidiDebug(usbMidiDebug_, sizeof(usbMidiDebug_));
   FormatUsbHostMidiRxDebug(usbMidiRxDebug_, sizeof(usbMidiRxDebug_));
+#if defined(ADV)
+  FormatUsbHostPowerDebug(usbHostPowerDebug_, sizeof(usbHostPowerDebug_));
+#endif
 #endif
 }
 
@@ -254,15 +297,40 @@ void DeviceView::AnimationUpdate() {
 
 #if ENABLE_USB_MIDI_DEBUG
   // Temporary debug aid: refresh the USB host MIDI port table line when the
-  // mount state changes.
+  // mount state changes, with the compact power/lifecycle summary appended
+  // where space permits.
   char next[64];
   FormatUsbHostMidiDebug(next, sizeof(next));
+#if defined(ADV)
+  char powerSummary[32];
+  FormatUsbHostPowerDebug(powerSummary, sizeof(powerSummary));
+  const uint32_t portUsed = static_cast<uint32_t>(strlen(next));
+  const bool summaryFits =
+      (portUsed + 1u + static_cast<uint32_t>(strlen(powerSummary))) <
+      sizeof(next);
+  if (summaryFits) {
+    (void)npf_snprintf(next + portUsed, sizeof(next) - portUsed, " %s",
+                       powerSummary);
+  }
+#endif
   if (strcmp(next, usbMidiDebug_) != 0) {
     memcpy(usbMidiDebug_, next, sizeof(usbMidiDebug_));
     SetDirty(true);
   }
   FormatUsbHostMidiRxDebug(next, sizeof(next));
-  if (strcmp(next, usbMidiRxDebug_) != 0) {
+#if defined(ADV)
+  if (!summaryFits && !usbHostMidiMounted()) {
+    // The port line is full: use the status row for power and attach
+    // progress until MIDI mounts, then keep the RX readout.
+    char withPower[64];
+    npf_snprintf(withPower, sizeof(withPower), "%s %s", powerSummary, next);
+    if (strcmp(withPower, usbMidiRxDebug_) != 0) {
+      memcpy(usbMidiRxDebug_, withPower, sizeof(usbMidiRxDebug_));
+      SetDirty(true);
+    }
+  } else
+#endif
+      if (strcmp(next, usbMidiRxDebug_) != 0) {
     memcpy(usbMidiRxDebug_, next, sizeof(usbMidiRxDebug_));
     SetDirty(true);
   }
@@ -412,6 +480,16 @@ void DeviceView::Update(Observable &, I_ObservableData *data) {
   case FourCC::VarRemoteUI:
   case FourCC::VarInstrumentAudition:
   case FourCC::VarImportResampler: {
+    configDirty_ = true;
+    break;
+  }
+  case FourCC::VarUsbHostPower: {
+    // Hand the edit to the USB control path through the task-safe atomic.
+    // The policy itself applies at the next physical connection or reboot.
+    Variable *usbHostPowerVar =
+        Config::GetInstance()->FindVariable(FourCC::VarUsbHostPower);
+    UsbHostPowerPolicy::SetRequested((usbHostPowerVar != nullptr) &&
+                                     (usbHostPowerVar->GetInt() != 0));
     configDirty_ = true;
     break;
   }

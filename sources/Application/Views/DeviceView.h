@@ -48,17 +48,20 @@ private:
   void drawSectionHeaders();
 
   etl::vector<UIStaticField, 1> staticField_;
-  etl::vector<UIIntVarField, 10> intVarField_;
+  etl::vector<UIIntVarField, 11> intVarField_;
   etl::vector<UIActionField, 3> actionField_;
   etl::vector<UIBigHexVarField, 16> bigHexVarField_;
   etl::vector<UISwatchField, 16> swatchField_;
   bool configDirty_ = false;
   bool usbStreamInactive_ = false;
 #if ENABLE_USB_MIDI_DEBUG
-  // Temporary on-screen debug aids: cached USB host MIDI port table and
-  // last-packet text.
+  // Temporary on-screen debug aids: cached USB host MIDI port table,
+  // last-packet text, and the compact host power/lifecycle summary.
   char usbMidiDebug_[64];
   char usbMidiRxDebug_[64];
+#if defined(ADV)
+  char usbHostPowerDebug_[32];
+#endif
 #endif
 };
 #endif

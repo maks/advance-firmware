@@ -54,8 +54,9 @@ typedef struct {
   uint16_t interruptCause;
 } AdvUsbTypeCStatus;
 
-static inline bool
-advUsbStatusRequestsHostPower(const AdvUsbTypeCStatus *status) {
+// True when the decoded cable role is host. This is a pure role predicate:
+// the VBUS boost policy is decided separately from this status.
+static inline bool advUsbStatusIsHost(const AdvUsbTypeCStatus *status) {
   return (status != 0) && (status->cableState == ADV_USB_CABLE_HOST);
 }
 
