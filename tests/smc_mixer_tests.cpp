@@ -18,6 +18,8 @@ void SetSmcTestChannelVolume(int channel, int volume);
 int GetSmcTestChannelVolume(int channel);
 void SetSmcTestChannelMute(int channel, bool mute);
 bool GetSmcTestChannelMute(int channel);
+int GetSmcLedSendCount();
+bool GetSmcLastLedMessage(uint8_t &status, uint8_t &note, uint8_t &velocity);
 int GetSmcVolumeApplyCount();
 int GetSmcPlayCallCount();
 int GetSmcStopCallCount();
@@ -639,6 +641,52 @@ TEST_CASE("Solo preserves a manual mute and reset releases solo mutes") {
   surface.ResetInteractionState();
   CHECK_FALSE(GetSmcTestChannelMute(1));
   CHECK(GetSmcTestChannelMute(2));
+}
+
+TEST_CASE("Mute and solo presses echo lamp state to the unit") {
+  ResetSmcPlayerTestState();
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  // Start syncs every lamp; with no mutes or solos everything is cleared.
+  REQUIRE(GetSmcLedSendCount() == 16);
+  uint8_t status = 0;
+  uint8_t note = 0;
+  uint8_t velocity = 0;
+
+  // Mute note 16 lights the channel-0 mute lamp with the new state.
+  MidiMessage mutePress = NoteOn(16, 127);
+  surface.OnMidiMessage(mutePress);
+  REQUIRE(GetSmcLastLedMessage(status, note, velocity));
+  CHECK(status == 0x90);
+  CHECK(note == 16);
+  CHECK(velocity == 127);
+
+  // Toggling mute back clears the lamp.
+  surface.OnMidiMessage(mutePress);
+  REQUIRE(GetSmcLastLedMessage(status, note, velocity));
+  CHECK(note == 16);
+  CHECK(velocity == 0);
+
+  // Solo note 8 lights the channel-0 solo lamp; the seven solo-muted
+  // channels each light their mute lamp. The refresh walks channels in
+  // order, so the final send is the channel-7 mute lamp, lit.
+  const int sendsBeforeSolo = GetSmcLedSendCount();
+  MidiMessage soloPress = NoteOn(8, 127);
+  surface.OnMidiMessage(soloPress);
+  REQUIRE(GetSmcLastLedMessage(status, note, velocity));
+  CHECK(status == 0x90);
+  CHECK(note == 23);
+  CHECK(velocity == 127);
+  CHECK(GetSmcLedSendCount() == sendsBeforeSolo + 1 + 7);
+
+  // Unchanged state is not resent.
+  const int sendsAfterSolo = GetSmcLedSendCount();
+  MidiMessage stray = NoteOff(40);
+  surface.OnMidiMessage(stray);
+  CHECK(GetSmcLedSendCount() == sendsAfterSolo);
 }
 
 TEST_CASE("Unsupported SMC messages are consumed, not passed to instruments") {

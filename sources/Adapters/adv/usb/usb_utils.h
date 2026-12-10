@@ -58,6 +58,13 @@ void suppressDwc2OtgInt(void);
 
 #ifdef __cplusplus
 }
-#endif
+
+#include "Services/Midi/MidiOutDevice.h"
+// Sends raw USB host MIDI bytes to a specific host target instead of the
+// binding policy destination.
+bool sendUSBMidiMessageTargeted(const uint8_t *midicmd, uint8_t len,
+                                MidiOutDevice::UsbMidiOutTarget target);
+
+#endif // __cplusplus
 
 #endif

@@ -263,6 +263,10 @@ void Player::SetChannelMute(int, bool) {}
 
 bool Player::IsChannelMuted(int) { return false; }
 
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *, uint8_t) {
+  return true;
+}
+
 void Player::ControlSurfacePlay() {}
 
 void Player::ControlSurfaceStop() {}

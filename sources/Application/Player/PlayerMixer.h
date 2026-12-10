@@ -63,6 +63,7 @@ public:
 
   void StartChannel(int channel);
   void StopChannel(int channel);
+  void StopChannelPlayback(int channel);
 
   inline bool IsChannelPlaying(int channel) const {
     return isChannelPlaying_[channel];

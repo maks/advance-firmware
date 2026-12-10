@@ -36,6 +36,11 @@ int gSmcLastVoiceDeltaChannel = -1;
 int gSmcLastVoiceDeltaEncoder = -1;
 int gSmcLastVoiceDeltaValue = 0;
 bool gSmcChannelMutes[kTestChannelCount] = {false};
+// Records the most recent raw SMC LED send for test assertions.
+int gSmcLedSendCount = 0;
+uint8_t gSmcLastLedStatus = 0;
+uint8_t gSmcLastLedNote = 0;
+uint8_t gSmcLastLedVelocity = 0;
 } // namespace
 
 void ResetSmcPlayerTestState() {
@@ -52,6 +57,10 @@ void ResetSmcPlayerTestState() {
   for (bool &mute : gSmcChannelMutes) {
     mute = false;
   }
+  gSmcLedSendCount = 0;
+  gSmcLastLedStatus = 0;
+  gSmcLastLedNote = 0;
+  gSmcLastLedVelocity = 0;
 }
 
 void SetSmcTestChannelVolume(int channel, int volume) {
@@ -132,6 +141,28 @@ void MidiService::SendControlSurfaceRawImmediate(const uint8_t *data,
                                                  uint8_t len) {
   (void)data;
   (void)len;
+}
+
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *data, uint8_t len) {
+  if ((data != nullptr) && (len >= 3)) {
+    gSmcLedSendCount++;
+    gSmcLastLedStatus = data[0];
+    gSmcLastLedNote = data[1];
+    gSmcLastLedVelocity = data[2];
+  }
+  return true;
+}
+
+int GetSmcLedSendCount() { return gSmcLedSendCount; }
+
+bool GetSmcLastLedMessage(uint8_t &status, uint8_t &note, uint8_t &velocity) {
+  if (gSmcLedSendCount == 0) {
+    return false;
+  }
+  status = gSmcLastLedStatus;
+  note = gSmcLastLedNote;
+  velocity = gSmcLastLedVelocity;
+  return true;
 }
 
 ApcMiniMk2Surface::ApcMiniMk2Surface() : ControlSurfaceDevice(8) {}

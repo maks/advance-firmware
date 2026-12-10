@@ -143,7 +143,7 @@ void ensureUsbMidiTxQueue() {
   taskEXIT_CRITICAL();
 }
 
-bool canQueueUsbMidiTx() {
+bool canQueueUsbMidiTx(MidiOutDevice::UsbMidiOutTarget target) {
   if (tuh_inited()) {
     MidiService *midiService = midiServiceInstance();
     if (midiService == nullptr) {
@@ -152,8 +152,13 @@ bool canQueueUsbMidiTx() {
     uint8_t slot = 0;
     uint32_t mountGeneration = 0;
     uint8_t cable = 0;
-    return midiService->ResolveUsbHostTxTarget(true, slot, mountGeneration,
-                                               cable);
+    // The gate must resolve the same destination the send will use: an
+    // SMC-only setup has no ordinary TX target, but SMC feedback is valid.
+    return (target == MidiOutDevice::UsbMidiOutTarget::SmcMixer)
+               ? midiService->ResolveSmcUsbHostTxTarget(slot, mountGeneration,
+                                                        cable)
+               : midiService->ResolveUsbHostTxTarget(true, slot,
+                                                     mountGeneration, cable);
   }
 
   if (tud_inited()) {
@@ -201,6 +206,10 @@ bool pumpNextItemHost() {
       !tuh_midi_mounted(g_pendingItem.slot)) {
     // The mount is gone or was replaced; drop the remainder immediately so a
     // partial SysEx never leaks onto a new mount.
+#if ENABLE_USB_MIDI_DEBUG
+    Trace::Log("USBHOST", "tx dropped, target unmounted slot=%u",
+               g_pendingItem.slot);
+#endif
     g_pendingValid = false;
     g_pendingOffset = 0;
     return true;
@@ -230,18 +239,24 @@ bool pumpNextItemHost() {
 } // namespace
 
 void sendUSBMidiMessage(uint8_t const *midicmd, uint8_t len) {
+  sendUSBMidiMessageTargeted(midicmd, len,
+                             MidiOutDevice::UsbMidiOutTarget::Auto);
+}
+
+bool sendUSBMidiMessageTargeted(uint8_t const *midicmd, uint8_t len,
+                                MidiOutDevice::UsbMidiOutTarget target) {
   ScopedDWTProfile usbMidiQueueProfile(&gUsbMidiQueueProfile);
   if ((midicmd == nullptr) || (len == 0u)) {
-    return;
+    return false;
   }
 
-  if (!canQueueUsbMidiTx()) {
-    return;
+  if (!canQueueUsbMidiTx(target)) {
+    return false;
   }
 
   ensureUsbMidiTxQueue();
   if (g_usbMidiTxQueue == nullptr) {
-    return;
+    return false;
   }
 
   // Capture the destination port when the message is first queued. The grid
@@ -253,12 +268,17 @@ void sendUSBMidiMessage(uint8_t const *midicmd, uint8_t len) {
   if (tuh_inited()) {
     MidiService *midiService = midiServiceInstance();
     if (midiService == nullptr) {
-      return;
+      return false;
     }
-    const bool channelMessage = (midicmd[0] < 0xF0);
-    if (!midiService->ResolveUsbHostTxTarget(
-            channelMessage, route.slot, route.mountGeneration, route.cable)) {
-      return;
+    const bool resolved =
+        (target == MidiOutDevice::UsbMidiOutTarget::SmcMixer)
+            ? midiService->ResolveSmcUsbHostTxTarget(
+                  route.slot, route.mountGeneration, route.cable)
+            : midiService->ResolveUsbHostTxTarget(midicmd[0] < 0xF0, route.slot,
+                                                  route.mountGeneration,
+                                                  route.cable);
+    if (!resolved) {
+      return false;
     }
   }
 
@@ -283,6 +303,8 @@ void sendUSBMidiMessage(uint8_t const *midicmd, uint8_t len) {
 
     offset += item.len;
   }
+
+  return offset == len;
 }
 
 void pumpUSBMidiTxQueue() {
@@ -312,8 +334,15 @@ void pumpUSBMidiTxQueue() {
     g_usbMidiTxDropLogged = false;
   }
 
-  if (hostMode && g_pendingValid && tuh_midi_mounted(g_pendingItem.slot)) {
-    (void)tuh_midi_write_flush(g_pendingItem.slot);
+  if (hostMode) {
+    // TinyUSB buffers MIDI packets until the endpoint FIFO fills or this
+    // flush is called. Flush every mounted interface, including after the
+    // final queued item was consumed and g_pendingValid became false.
+    for (uint8_t slot = 0; slot < CFG_TUH_MIDI; ++slot) {
+      if (tuh_midi_mounted(slot)) {
+        (void)tuh_midi_write_flush(slot);
+      }
+    }
   }
 }
 
@@ -410,6 +439,23 @@ extern "C" void tuh_midi_mount_cb(uint8_t idx,
     txCableCount = mount_cb_data->tx_cable_count;
     (void)tuh_vid_pid_get(mount_cb_data->daddr, &vendorId, &productId);
   }
+
+  if (UsbHostMidiIdentity::SurfaceTypeFor(vendorId, productId) ==
+      USB_HOST_CONTROL_SURFACE_SMC_MIXER) {
+    // End each transfer with a short packet. A full 64-byte lamp snapshot
+    // otherwise causes TinyUSB to send a separate zero-length OUT packet.
+    constexpr uint16_t smcTxTransferLimit = 60;
+    (void)tuh_midi_set_tx_transfer_limit(idx, smcTxTransferLimit);
+  }
+
+#if ENABLE_USB_MIDI_DEBUG
+  Trace::Log("USBHOST",
+             "midi mount idx=%u itf=%u vid=%04x pid=%04x rx_cables=%u "
+             "tx_cables=%u",
+             static_cast<unsigned>(idx), static_cast<unsigned>(interfaceNumber),
+             vendorId, productId, static_cast<unsigned>(rxCableCount),
+             static_cast<unsigned>(txCableCount));
+#endif
 
   // Record the interface in the port table and reconcile surface bindings
   // before packets from this generation are handled.
@@ -510,7 +556,10 @@ extern "C" void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes) {
   }
 }
 
-bool usbHostMidiMounted() { return canQueueUsbMidiTx() && tuh_inited(); }
+bool usbHostMidiMounted() {
+  return canQueueUsbMidiTx(MidiOutDevice::UsbMidiOutTarget::Auto) &&
+         tuh_inited();
+}
 
 bool usbHostModeActive() { return tuh_inited(); }
 

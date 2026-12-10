@@ -123,6 +123,10 @@ void PlayerMixer::StopChannel(int channel) {
   isChannelPlaying_[channel] = false;
 };
 
+void PlayerMixer::StopChannelPlayback(int channel) {
+  isChannelPlaying_[channel] = false;
+}
+
 I_Instrument *PlayerMixer::GetLastInstrument(int channel) {
   return lastInstrument_[channel];
 };

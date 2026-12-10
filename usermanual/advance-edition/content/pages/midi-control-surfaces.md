@@ -184,6 +184,7 @@ The **8 channel faders** control the project mixer levels of song channels 1–8
 * **Solo 1–8** solos song channels 1–8: while at least one channel is soloed, all other channels are muted. Pressing Solo on a soloed channel again turns the solo off and restores the previously muted channels.
 * A channel you mute yourself with the **Mute** button keeps its mute when a solo ends; only the mutes applied by the solo are released automatically.
 * Stopping playback or changing the project releases all solos.
+* The Mute and Solo lamps reflect the current channel mute and solo states.
 
 ### Select buttons
 
@@ -210,7 +211,6 @@ The **8 rotary encoders** edit the voice parameters of the instrument on the sel
 
 ### Limitations
 
-* The SMC-Mixer's own display/LED feedback is not driven by the Advance in this first release: the Mute and Solo lamps do not reflect the Advance's mute/solo state.
 * The SMC-Mixer must be in DAW mode; in User mode it is not recognized.
 
 ## General Notes
@@ -229,5 +229,5 @@ Current control surface support is intentionally focused:
 
 * The Launchpad Mini Mk3 and APC Mini Mk2 grid controls are only active in **Live mode**; the SMC-Mixer works in any mode
 * Fader control on the APC Mini Mk2 is limited to channel and master volume
-* The SMC-Mixer provides no LED feedback yet
+* SMC-Mixer LED feedback currently covers the Mute and Solo lamps.
 * Not all buttons are assigned (some are reserved for future features)

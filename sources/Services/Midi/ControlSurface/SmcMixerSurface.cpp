@@ -34,6 +34,9 @@ bool SmcMixerSurface::Start() {
     return true;
   }
   started_ = true;
+  // Sync the mute and solo lamps with the current state when the surface
+  // binds or playback starts.
+  RefreshMuteSoloLeds();
   return true;
 }
 
@@ -66,7 +69,9 @@ void SmcMixerSurface::RegisterMidiInput(MidiInDevice &device) {
 void SmcMixerSurface::OnPlayerEvent(PlayerEvent &event) { (void)event; }
 
 void SmcMixerSurface::RefreshLeds() {
-  // SMC feedback is outside the first release.
+  if (enabled_ && started_) {
+    RefreshMuteSoloLeds();
+  }
 }
 
 bool SmcMixerSurface::HasSongWindow() const { return false; }
@@ -98,6 +103,14 @@ void SmcMixerSurface::ResetInteractionState() {
   for (bool &soloed : soloed_) {
     soloed = false;
   }
+  // Force the next lamp refresh to resend every state.
+  for (int8_t &led : lastMuteLed_) {
+    led = -1;
+  }
+  for (int8_t &led : lastSoloLed_) {
+    led = -1;
+  }
+  RefreshLeds();
 }
 
 void SmcMixerSurface::HandleMutePress(int channel) {
@@ -105,6 +118,7 @@ void SmcMixerSurface::HandleMutePress(int channel) {
     return;
   }
   player_->SetChannelMute(channel, !player_->IsChannelMuted(channel));
+  RefreshMuteSoloLeds();
 }
 
 void SmcMixerSurface::HandleSoloPress(int channel) {
@@ -113,6 +127,41 @@ void SmcMixerSurface::HandleSoloPress(int channel) {
   }
   soloed_[channel] = !soloed_[channel];
   ApplySoloState();
+  // Soloing changes the mute lamps of every other channel too.
+  RefreshMuteSoloLeds();
+}
+
+bool SmcMixerSurface::SendButtonLed(uint8_t note, bool lit) {
+  if (midiService_ == nullptr) {
+    return false;
+  }
+  const uint8_t message[3] = {
+      static_cast<uint8_t>(MidiMessage::MIDI_NOTE_ON + kMidiChannel), note,
+      static_cast<uint8_t>(lit ? 127 : 0)};
+  return midiService_->SendSmcMixerRawImmediate(message, sizeof(message));
+}
+
+void SmcMixerSurface::RefreshMuteSoloLeds(bool force) {
+  for (int channel = 0; channel < kFaderCount; channel++) {
+    const bool muteLit =
+        (player_ != nullptr) && player_->IsChannelMuted(channel);
+    const int8_t muteState = muteLit ? 1 : 0;
+    if (force || lastMuteLed_[channel] != muteState) {
+      if (SendButtonLed(static_cast<uint8_t>(kMuteNoteMin + channel),
+                        muteLit)) {
+        lastMuteLed_[channel] = muteState;
+      }
+    }
+
+    const bool soloLit = soloed_[channel];
+    const int8_t soloState = soloLit ? 1 : 0;
+    if (force || lastSoloLed_[channel] != soloState) {
+      if (SendButtonLed(static_cast<uint8_t>(kSoloNoteMin + channel),
+                        soloLit)) {
+        lastSoloLed_[channel] = soloState;
+      }
+    }
+  }
 }
 
 void SmcMixerSurface::ApplySoloState() {

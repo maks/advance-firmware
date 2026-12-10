@@ -27,6 +27,8 @@ public:
 protected:
   virtual void SendMessage(MidiMessage &);
   virtual void SendRawBytes(const uint8_t *data, uint8_t len);
+  virtual bool SendTargetedRawBytes(const uint8_t *data, uint8_t len,
+                                    UsbMidiOutTarget target);
 
 private:
 };

@@ -22,8 +22,9 @@ struct MidiMessage;
 // select on notes 24-31, mute on notes 16-23, and solo on notes 8-15, all on
 // MIDI channel 1. Mute and solo apply in both Song and Live mode.
 //
-// The surface has no song grid and sends no feedback in the first release, so
-// it keeps its own input state without grid viewport or LED machinery.
+// The surface has no song grid, so it keeps its own input state without grid
+// viewport machinery. It sends mute and solo lamp state back to the unit by
+// echoing the button notes with velocity 127 (lit) or 0 (clear).
 class SmcMixerSurface : public IControlSurface {
 public:
   static constexpr int kFaderCount = 8;
@@ -78,6 +79,12 @@ private:
   void HandleNoteRelease(int note);
   void HandleMutePress(int channel);
   void HandleSoloPress(int channel);
+  // Echoes one button note to the unit: velocity 127 lights the lamp, 0
+  // clears it. LED state is sent only when it changes.
+  bool SendButtonLed(uint8_t note, bool lit);
+  // Refreshes every mute and solo lamp against the current state. With
+  // force, every lamp is re-sent regardless of the cached state.
+  void RefreshMuteSoloLeds(bool force = false);
   // Applies the solo set: with any solo active, channels outside the set are
   // muted; releasing a solo restores only the mutes the solo logic applied.
   void ApplySoloState();
@@ -108,6 +115,9 @@ private:
   bool selectHeld_[kFaderCount];
   // Solo toggle state and whether the solo logic currently mutes the channel.
   bool soloed_[kFaderCount];
-  bool soloMuted_[kFaderCount];
+  bool soloMuted_[kFaderCount]{};
+  // Last lamp state sent per channel: -1 unknown (force), 0 clear, 1 lit.
+  int8_t lastMuteLed_[kFaderCount];
+  int8_t lastSoloLed_[kFaderCount];
   FaderState faders_[kFaderCount];
 };

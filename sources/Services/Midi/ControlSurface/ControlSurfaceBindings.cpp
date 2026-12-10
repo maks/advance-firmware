@@ -22,6 +22,9 @@ constexpr uint16_t kSmcMixerProductId = 0x4B4D;
 // The SMC-Mixer duplicates DAW traffic across both MIDI cables. Bind its
 // controls to cable 0 and drain cable 1.
 constexpr uint8_t kSmcMixerRxCable = 0;
+// Prefer the Master port for feedback. Both it and the Private port accept
+// button LED messages.
+constexpr uint8_t kSmcMixerTxCable = 1;
 
 // USB-MIDI 1.0 cable event messages carry the cable number in the first
 // payload byte; system real-time messages use the 0xF8..0xFF range.
@@ -410,6 +413,20 @@ bool ControlSurfaceBindings::ResolveTxTarget(bool channelMessage, uint8_t &slot,
   slot = candidate;
   mountGeneration = record.mountGeneration;
   cable = TxCableFor(record, channelMessage, USB_HOST_CONTROL_SURFACE_NONE);
+  return true;
+}
+
+bool ControlSurfaceBindings::ResolveSmcTxTarget(uint8_t &slot,
+                                                uint32_t &mountGeneration,
+                                                uint8_t &cable) const {
+  if (!IsBindingValid(smcBinding_)) {
+    return false;
+  }
+  slot = smcBinding_.slot;
+  mountGeneration = smcBinding_.mountGeneration;
+  const UsbHostMidiPortRecord &record = ports_[slot];
+  cable = (record.txCableCount > kSmcMixerTxCable) ? kSmcMixerTxCable
+                                                   : kSmcMixerRxCable;
   return true;
 }
 

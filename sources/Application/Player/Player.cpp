@@ -378,6 +378,11 @@ void Player::stopSequencerLocked(bool preserveMidiAudition) {
         preserveMidiAudition && (directNoteAuditionState_.IsChannelActive(i) ||
                                  midiInputNoteState_.IsChannelActive(i));
     if (auditionHosted) {
+      // Keep the audition voice alive while clearing the sequencer's channel
+      // state used by SongView to draw playback markers.
+      mixer_.StopChannelPlayback(i);
+      TablePlayback::GetTablePlayback(i).Stop();
+      TablePlayback::GetAutomationPlayback(i).Stop();
       continue;
     }
     mixer_.ReleaseChannel(i);

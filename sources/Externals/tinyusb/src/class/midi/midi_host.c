@@ -144,6 +144,7 @@ void midih_close(uint8_t daddr) {
 #endif
       tu_edpt_stream_close(&p_midi->ep_stream.rx);
       tu_edpt_stream_close(&p_midi->ep_stream.tx);
+      p_midi->ep_stream.tx.ep_bufsize = TUH_EPSIZE_BULK_MPS;
     }
   }
 }
@@ -408,6 +409,15 @@ uint32_t tuh_midi_write_flush(uint8_t idx) {
   TU_VERIFY(idx < CFG_TUH_MIDI);
   midih_interface_t *p_midi = &_midi_host[idx];
   return tu_edpt_stream_write_xfer(p_midi->daddr, &p_midi->ep_stream.tx);
+}
+
+bool tuh_midi_set_tx_transfer_limit(uint8_t idx, uint16_t limit) {
+  TU_VERIFY(tuh_midi_mounted(idx));
+  tu_edpt_stream_t* tx = &_midi_host[idx].ep_stream.tx;
+  limit = (uint16_t) tu_align4(limit);
+  TU_VERIFY(limit >= 4 && limit <= tx->ep_bufsize);
+  tx->ep_bufsize = limit;
+  return true;
 }
 
 //--------------------------------------------------------------------+

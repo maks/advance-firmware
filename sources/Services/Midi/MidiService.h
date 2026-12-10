@@ -70,7 +70,9 @@ public:
   void SendRawImmediate(const uint8_t *data, uint8_t len);
   void SendControlSurfaceImmediate(MidiMessage &);
   void SendControlSurfaceRawImmediate(const uint8_t *data, uint8_t len);
-
+  //! Immediate send to the port bound to the SMC-Mixer surface (LED
+  //! feedback). Dropped when no valid SMC binding exists.
+  bool SendSmcMixerRawImmediate(const uint8_t *data, uint8_t len);
   //! Time chunk trigger
   void Trigger();
   void AdvancePlayQueue();
@@ -113,6 +115,11 @@ public:
   bool ResolveUsbHostTxTarget(bool channelMessage, uint8_t &slot,
                               uint32_t &mountGeneration, uint8_t &cable);
   bool IsUsbHostTxTargetMounted(uint8_t slot, uint32_t mountGeneration);
+  //! Resolves the TX destination for SMC-Mixer feedback.
+  bool ResolveSmcUsbHostTxTarget(uint8_t &slot, uint32_t &mountGeneration,
+                                 uint8_t &cable) const {
+    return bindings_.ResolveSmcTxTarget(slot, mountGeneration, cable);
+  }
   const ControlSurfaceBindings &GetControlSurfaceBindings() const {
     return bindings_;
   }

@@ -106,6 +106,12 @@ public:
                        uint32_t &mountGeneration, uint8_t &cable) const;
   bool IsTxTargetMounted(uint8_t slot, uint32_t mountGeneration) const;
 
+  // TX destination for SMC-Mixer feedback: its second virtual MIDI cable when
+  // available, falling back to cable 0 for one-cable devices.
+  // Returns false when no valid SMC binding exists.
+  bool ResolveSmcTxTarget(uint8_t &slot, uint32_t &mountGeneration,
+                          uint8_t &cable) const;
+
   const ControlSurfacePortBinding &GridBinding() const { return gridBinding_; }
   const ControlSurfacePortBinding &SmcBinding() const { return smcBinding_; }
   uint8_t OrdinaryRxSlot() const {

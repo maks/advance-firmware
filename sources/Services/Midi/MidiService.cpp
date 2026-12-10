@@ -173,6 +173,14 @@ void MidiService::SendControlSurfaceRawImmediate(const uint8_t *data,
   }
 }
 
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *data, uint8_t len) {
+  if (usbControlSurfaceOutDevice_ != nullptr) {
+    return usbControlSurfaceOutDevice_->SendTargetedRawBytes(
+        data, len, MidiOutDevice::UsbMidiOutTarget::SmcMixer);
+  }
+  return false;
+}
+
 PICOTRACKER_FAST_CODE("midi_service_trigger")
 void MidiService::Trigger() {
   AdvancePlayQueue();
@@ -511,7 +519,6 @@ void MidiService::applyControlSurfaceBindings(bool surfacesEnabled) {
     smcSurfaceBound_ = smcBound;
     if (smcBound) {
       smcMixerSurface_.Init(*this);
-      smcMixerSurface_.ResetInteractionState();
       smcMixerSurface_.SetEnabled(true);
       if (started_) {
         smcMixerSurface_.Start();
