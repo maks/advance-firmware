@@ -35,6 +35,79 @@
 
 #define ACTION_BOOTSEL MAKE_FOURCC('B', 'O', 'O', 'T')
 
+namespace {
+
+// Temporary debug aid for control-surface integration testing. Formats the
+// USB host MIDI port table as e.g. "USB MIDI: 0:4353:4b4d SMC" per mounted
+// interface, or "USB MIDI: none" when nothing is mounted.
+const char *UsbHostSurfaceTag(UsbHostControlSurfaceType surfaceType) {
+  switch (surfaceType) {
+  case USB_HOST_CONTROL_SURFACE_APC_MINI_MK2:
+    return "APC";
+  case USB_HOST_CONTROL_SURFACE_LAUNCHPAD_MINI_MK3:
+    return "LPMM3";
+  case USB_HOST_CONTROL_SURFACE_SMC_MIXER:
+    return "SMC";
+  default:
+    return "GEN";
+  }
+}
+
+void FormatUsbHostMidiDebug(char *buffer, uint32_t len) {
+  const ControlSurfaceBindings &bindings =
+      MidiService::GetInstance()->GetControlSurfaceBindings();
+
+  uint32_t used = npf_snprintf(buffer, len, "USB MIDI:");
+  if (used >= len) {
+    return;
+  }
+
+  bool any = false;
+  for (uint8_t slot = 0; slot < kUsbHostMidiSlotCount; slot++) {
+    UsbHostMidiPortRecord record;
+    if (!bindings.GetPortRecord(slot, record) || !record.mounted) {
+      continue;
+    }
+    any = true;
+    const int written =
+        npf_snprintf(buffer + used, len - used, " %u:%04x:%04x %s", slot,
+                     static_cast<unsigned>(record.vendorId),
+                     static_cast<unsigned>(record.productId),
+                     UsbHostSurfaceTag(record.surfaceType));
+    if ((written < 0) || (static_cast<uint32_t>(written) >= len - used)) {
+      break;
+    }
+    used += static_cast<uint32_t>(written);
+  }
+
+  if (!any) {
+    npf_snprintf(buffer + used, len - used, " none");
+  }
+}
+
+// Temporary debug aid: formats the most recent raw USB host MIDI packet, e.g.
+// "RX#123 DR0 s0c0 0BE02140" (packet count, drop count, slot, cable, packet
+// bytes).
+void FormatUsbHostMidiRxDebug(char *buffer, uint32_t len) {
+  const UsbHostMidiDebugInfo info =
+      MidiService::GetInstance()->GetUsbHostMidiDebugInfo();
+
+  uint32_t used = npf_snprintf(buffer, len, "RX#%lu DR%lu s%uc%u ",
+                               static_cast<unsigned long>(info.packetCount),
+                               static_cast<unsigned long>(info.dropCount),
+                               static_cast<unsigned>(info.slot),
+                               static_cast<unsigned>(info.cable));
+  for (uint32_t i = 0; (i < 4) && (used + 2 < len); i++) {
+    used += static_cast<uint32_t>(
+        npf_snprintf(buffer + used, len - used, "%02X", info.packet[i]));
+  }
+  if (!info.decoded && (used + 1 < len)) {
+    npf_snprintf(buffer + used, len - used, " DRP");
+  }
+}
+
+} // namespace
+
 static void BootselCallback(View &v, ModalView &dialog) {
   if (dialog.GetReturnCode() == MBL_YES) {
     System *sys = System::GetInstance();
@@ -138,6 +211,9 @@ DeviceView::DeviceView(GUIWindow &w, ViewData *data) : FieldView(w, data) {
   actionField_.back().SetTextRegion(TEXT_REGION_BODY_LOWER, 4, 17);
   fieldList_.insert(fieldList_.end(), &(*actionField_.rbegin()));
   (*actionField_.rbegin()).AddObserver(*this);
+
+  FormatUsbHostMidiDebug(usbMidiDebug_, sizeof(usbMidiDebug_));
+  FormatUsbHostMidiRxDebug(usbMidiRxDebug_, sizeof(usbMidiRxDebug_));
 }
 
 DeviceView::~DeviceView() {}
@@ -171,6 +247,21 @@ void DeviceView::ProcessButtonMask(unsigned short mask, bool pressed) {
 
 void DeviceView::AnimationUpdate() {
   ScreenView::AnimationUpdate();
+
+  // Temporary debug aid: refresh the USB host MIDI port table line when the
+  // mount state changes.
+  char next[64];
+  FormatUsbHostMidiDebug(next, sizeof(next));
+  if (strcmp(next, usbMidiDebug_) != 0) {
+    memcpy(usbMidiDebug_, next, sizeof(usbMidiDebug_));
+    SetDirty(true);
+  }
+  FormatUsbHostMidiRxDebug(next, sizeof(next));
+  if (strcmp(next, usbMidiRxDebug_) != 0) {
+    memcpy(usbMidiRxDebug_, next, sizeof(usbMidiRxDebug_));
+    SetDirty(true);
+  }
+
 #if defined(ADV)
   // Poll atomic USB state from the GUI task, including when playback is
   // stopped. USB callbacks must never draw or access view state directly.
@@ -206,6 +297,13 @@ void DeviceView::DrawView() {
             : npf_snprintf(sohText, sizeof(sohText), "%i%%", soh);
   SetColor(CD_NORMAL);
   DrawRegionString(TEXT_REGION_BODY_LOWER, pos._x, pos._y, sohText, props);
+
+  // Temporary debug aids: USB host MIDI connection state and the most recent
+  // raw packet. The info strip below the title is the only room left: the
+  // BODY_LOWER strip holds just four normal-font rows and is fully used.
+  SetColor(CD_INFO);
+  DrawRegionString(TEXT_REGION_INFO, 0, 0, usbMidiRxDebug_, props);
+  DrawRegionString(TEXT_REGION_INFO, 0, 1, usbMidiDebug_, props);
 
 #if defined(ADV)
   usbStreamInactive_ =

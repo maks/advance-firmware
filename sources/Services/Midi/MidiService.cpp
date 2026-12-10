@@ -353,6 +353,27 @@ void MidiService::OnUsbHostMidiMessage(uint8_t slot, uint8_t cable,
   }
 }
 
+void MidiService::OnUsbHostMidiDebugPacket(uint8_t slot,
+                                           const uint8_t packet[4],
+                                           bool decoded) {
+  UsbHostMidiDebugInfo &info = usbHostMidiDebug_;
+  info.packetCount++;
+  if (!decoded) {
+    info.dropCount++;
+  }
+  info.slot = slot;
+  info.cable = packet[0] >> 4;
+  info.packet[0] = packet[0];
+  info.packet[1] = packet[1];
+  info.packet[2] = packet[2];
+  info.packet[3] = packet[3];
+  info.decoded = decoded;
+}
+
+UsbHostMidiDebugInfo MidiService::GetUsbHostMidiDebugInfo() const {
+  return usbHostMidiDebug_;
+}
+
 bool MidiService::ResolveUsbHostTxTarget(bool channelMessage, uint8_t &slot,
                                          uint32_t &mountGeneration,
                                          uint8_t &cable) {

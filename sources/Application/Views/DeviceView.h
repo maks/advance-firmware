@@ -34,7 +34,7 @@ public:
   virtual void ProcessButtonMask(unsigned short mask, bool pressed);
   virtual void DrawView();
   void AnimationUpdate() override;
-  virtual void OnPlayerUpdate(PlayerEventType, unsigned int){};
+  virtual void OnPlayerUpdate(PlayerEventType, unsigned int) {};
   virtual void OnFocus();
   void OnFocusLost() override;
 
@@ -54,5 +54,9 @@ private:
   etl::vector<UISwatchField, 16> swatchField_;
   bool configDirty_ = false;
   bool usbStreamInactive_ = false;
+  // Temporary on-screen debug aids: cached USB host MIDI port table and
+  // last-packet text.
+  char usbMidiDebug_[64];
+  char usbMidiRxDebug_[64];
 };
 #endif

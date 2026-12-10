@@ -479,7 +479,23 @@ extern "C" void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes) {
     uint8_t status = 0;
     uint8_t data1 = MidiMessage::UNUSED_BYTE;
     uint8_t data2 = MidiMessage::UNUSED_BYTE;
-    if (!UsbHostMidiIdentity::DecodePacket(packet, status, data1, data2)) {
+    const bool decoded =
+        UsbHostMidiIdentity::DecodePacket(packet, status, data1, data2);
+    // Temporary debug: keep the most recent raw packet for the Device screen.
+    midiService->OnUsbHostMidiDebugPacket(idx, packet, decoded);
+    if (!decoded) {
+      // Temporary debug: report validation drops, throttled so a misbehaving
+      // device cannot flood the debug UART.
+      static uint32_t dropCount = 0;
+      dropCount++;
+      if ((dropCount <= 16) || ((dropCount % 256) == 0)) {
+        Trace::Log(
+            "USBHOST",
+            "midi packet drop #%lu slot=%u cable=%u: %02x %02x %02x %02x",
+            static_cast<unsigned long>(dropCount), static_cast<unsigned>(idx),
+            static_cast<unsigned>(packet[0] >> 4), packet[0], packet[1],
+            packet[2], packet[3]);
+      }
       continue;
     }
 
