@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include "Foundation/Observable.h"
 #include "IControlSurface.h"
 #include <stdint.h>
 
@@ -25,7 +26,7 @@ struct MidiMessage;
 // The surface has no song grid, so it keeps its own input state without grid
 // viewport machinery. It sends mute and solo lamp state back to the unit by
 // echoing the button notes with velocity 127 (lit) or 0 (clear).
-class SmcMixerSurface : public IControlSurface {
+class SmcMixerSurface : public IControlSurface, public I_Observer {
 public:
   static constexpr int kFaderCount = 8;
   static constexpr int kEncoderCount = 8;
@@ -41,6 +42,8 @@ public:
 
   bool OnMidiMessage(MidiMessage &message) override;
   void OnPlayerEvent(PlayerEvent &event) override;
+  // I_Observer: player transport events drive the lamp refresh.
+  void Update(Observable &o, I_ObservableData *d) override;
   void RefreshLeds() override;
   bool HasSongWindow() const override;
   uint32_t GetSongWindowOffset() const override;
@@ -85,6 +88,9 @@ private:
   // Refreshes every mute and solo lamp against the current state. With
   // force, every lamp is re-sent regardless of the cached state.
   void RefreshMuteSoloLeds(bool force = false);
+  // Reflects the sequencer state on the transport lamps: Play lights while
+  // playing, Stop/Pause lights while stopped.
+  void RefreshTransportLeds();
   // Applies the solo set: with any solo active, channels outside the set are
   // muted; releasing a solo restores only the mutes the solo logic applied.
   void ApplySoloState();
@@ -112,6 +118,7 @@ private:
   uint8_t selectedChannel_;
   bool playHeld_;
   bool stopHeld_;
+  bool playerObserverAttached_;
   bool selectHeld_[kFaderCount];
   // Solo toggle state and whether the solo logic currently mutes the channel.
   bool soloed_[kFaderCount];
@@ -119,5 +126,8 @@ private:
   // Last lamp state sent per channel: -1 unknown (force), 0 clear, 1 lit.
   int8_t lastMuteLed_[kFaderCount];
   int8_t lastSoloLed_[kFaderCount];
+  // Last transport lamp state sent: -1 unknown (force), 0 clear, 1 lit.
+  int8_t lastPlayLed_;
+  int8_t lastStopLed_;
   FaderState faders_[kFaderCount];
 };

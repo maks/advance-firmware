@@ -8,6 +8,7 @@
 
 #include "doctest/doctest.h"
 
+#include "Application/Player/Player.h"
 #include "Services/Midi/ControlSurface/ControlSurfaceBindings.h"
 #include "Services/Midi/ControlSurface/SmcMixerSurface.h"
 #include "Services/Midi/MidiMessage.h"
@@ -18,6 +19,7 @@ void SetSmcTestChannelVolume(int channel, int volume);
 int GetSmcTestChannelVolume(int channel);
 void SetSmcTestChannelMute(int channel, bool mute);
 bool GetSmcTestChannelMute(int channel);
+void SetSmcTestIsPlaying(bool playing);
 int GetSmcLedSendCount();
 bool GetSmcLastLedMessage(uint8_t &status, uint8_t &note, uint8_t &velocity);
 int GetSmcVolumeApplyCount();
@@ -650,8 +652,9 @@ TEST_CASE("Mute and solo presses echo lamp state to the unit") {
   REQUIRE(surface.Init(midiService));
   REQUIRE(surface.Start());
 
-  // Start syncs every lamp; with no mutes or solos everything is cleared.
-  REQUIRE(GetSmcLedSendCount() == 16);
+  // Start syncs every lamp: the sixteen strip lamps clear, and the
+  // transport lamps show the stopped state (Stop lit, Play cleared).
+  REQUIRE(GetSmcLedSendCount() == 18);
   uint8_t status = 0;
   uint8_t note = 0;
   uint8_t velocity = 0;
@@ -687,6 +690,50 @@ TEST_CASE("Mute and solo presses echo lamp state to the unit") {
   MidiMessage stray = NoteOff(40);
   surface.OnMidiMessage(stray);
   CHECK(GetSmcLedSendCount() == sendsAfterSolo);
+}
+
+TEST_CASE("Transport state drives the Play and Stop lamps") {
+  ResetSmcPlayerTestState();
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  // The start sync ends with the stopped transport lamps: Play cleared,
+  // then Stop lit.
+  uint8_t status = 0;
+  uint8_t note = 0;
+  uint8_t velocity = 0;
+  REQUIRE(GetSmcLastLedMessage(status, note, velocity));
+  CHECK(status == 0x90);
+  CHECK(note == 93);
+  CHECK(velocity == 127);
+
+  const int sendsAfterStart = GetSmcLedSendCount();
+  Player *player = Player::GetInstance();
+
+  // A PET_START event lights Play and clears Stop.
+  SetSmcTestIsPlaying(true);
+  PlayerEvent startEvent(PET_START);
+  surface.Update(*player, &startEvent);
+  REQUIRE(GetSmcLastLedMessage(status, note, velocity));
+  CHECK(status == 0x90);
+  CHECK(note == 93);
+  CHECK(velocity == 0);
+  CHECK(GetSmcLedSendCount() == sendsAfterStart + 2);
+
+  // A repeated event with no state change resends nothing.
+  surface.Update(*player, &startEvent);
+  CHECK(GetSmcLedSendCount() == sendsAfterStart + 2);
+
+  // A PET_STOP event restores the stopped lamps.
+  SetSmcTestIsPlaying(false);
+  PlayerEvent stopEvent(PET_STOP);
+  surface.Update(*player, &stopEvent);
+  REQUIRE(GetSmcLastLedMessage(status, note, velocity));
+  CHECK(note == 93);
+  CHECK(velocity == 127);
+  CHECK(GetSmcLedSendCount() == sendsAfterStart + 4);
 }
 
 TEST_CASE("Unsupported SMC messages are consumed, not passed to instruments") {

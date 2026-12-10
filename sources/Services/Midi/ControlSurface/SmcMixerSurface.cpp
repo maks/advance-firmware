@@ -16,13 +16,18 @@
 
 SmcMixerSurface::SmcMixerSurface()
     : midiService_(nullptr), player_(nullptr), enabled_(true), started_(false),
-      selectedChannel_(0), playHeld_(false), stopHeld_(false) {
+      selectedChannel_(0), playHeld_(false), stopHeld_(false),
+      playerObserverAttached_(false), lastPlayLed_(-1), lastStopLed_(-1) {
   ResetInteractionState();
 }
 
 bool SmcMixerSurface::Init(MidiService &midiService) {
   midiService_ = &midiService;
   player_ = Player::GetInstance();
+  if ((player_ != nullptr) && !playerObserverAttached_) {
+    player_->AddObserver(*this);
+    playerObserverAttached_ = true;
+  }
   enabled_ = true;
   started_ = false;
   ResetInteractionState();
@@ -34,9 +39,9 @@ bool SmcMixerSurface::Start() {
     return true;
   }
   started_ = true;
-  // Sync the mute and solo lamps with the current state when the surface
-  // binds or playback starts.
-  RefreshMuteSoloLeds();
+  // Sync the mute, solo, and transport lamps with the current state when the
+  // surface binds or playback starts.
+  RefreshLeds();
   return true;
 }
 
@@ -66,11 +71,31 @@ void SmcMixerSurface::RegisterMidiInput(MidiInDevice &device) {
   (void)device;
 }
 
-void SmcMixerSurface::OnPlayerEvent(PlayerEvent &event) { (void)event; }
+void SmcMixerSurface::OnPlayerEvent(PlayerEvent &event) {
+  switch (event.GetType()) {
+  case PET_START:
+  case PET_STOP:
+  case PET_STATE_CHANGE:
+    // Transport changes move the Play and Stop lamps.
+    RefreshLeds();
+    break;
+  default:
+    break;
+  }
+}
+
+void SmcMixerSurface::Update(Observable &o, I_ObservableData *d) {
+  if ((player_ != nullptr) && (&o == player_)) {
+    if (d != nullptr) {
+      OnPlayerEvent(*static_cast<PlayerEvent *>(d));
+    }
+  }
+}
 
 void SmcMixerSurface::RefreshLeds() {
   if (enabled_ && started_) {
     RefreshMuteSoloLeds();
+    RefreshTransportLeds();
   }
 }
 
@@ -110,6 +135,8 @@ void SmcMixerSurface::ResetInteractionState() {
   for (int8_t &led : lastSoloLed_) {
     led = -1;
   }
+  lastPlayLed_ = -1;
+  lastStopLed_ = -1;
   RefreshLeds();
 }
 
@@ -160,6 +187,25 @@ void SmcMixerSurface::RefreshMuteSoloLeds(bool force) {
                         soloLit)) {
         lastSoloLed_[channel] = soloState;
       }
+    }
+  }
+}
+
+void SmcMixerSurface::RefreshTransportLeds() {
+  if (player_ == nullptr) {
+    return;
+  }
+  const bool playing = player_->IsPlaying();
+  const int8_t playState = playing ? 1 : 0;
+  if (lastPlayLed_ != playState) {
+    if (SendButtonLed(kPlayNote, playing)) {
+      lastPlayLed_ = playState;
+    }
+  }
+  const int8_t stopState = playing ? 0 : 1;
+  if (lastStopLed_ != stopState) {
+    if (SendButtonLed(kStopNote, !playing)) {
+      lastStopLed_ = stopState;
     }
   }
 }

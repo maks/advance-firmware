@@ -36,6 +36,7 @@ int gSmcLastVoiceDeltaChannel = -1;
 int gSmcLastVoiceDeltaEncoder = -1;
 int gSmcLastVoiceDeltaValue = 0;
 bool gSmcChannelMutes[kTestChannelCount] = {false};
+bool gSmcIsPlaying = false;
 // Records the most recent raw SMC LED send for test assertions.
 int gSmcLedSendCount = 0;
 uint8_t gSmcLastLedStatus = 0;
@@ -44,6 +45,7 @@ uint8_t gSmcLastLedVelocity = 0;
 } // namespace
 
 void ResetSmcPlayerTestState() {
+  gSmcIsPlaying = false;
   for (int &volume : gSmcVolumes) {
     volume = 0;
   }
@@ -93,6 +95,10 @@ bool Player::IsChannelMuted(int channel) {
   return (channel >= 0) && (channel < kTestChannelCount) &&
          gSmcChannelMutes[channel];
 }
+
+void SetSmcTestIsPlaying(bool playing) { gSmcIsPlaying = playing; }
+
+bool Player::IsPlaying() { return gSmcIsPlaying; }
 
 void SetSmcTestChannelMute(int channel, bool mute) {
   if ((channel >= 0) && (channel < kTestChannelCount)) {
