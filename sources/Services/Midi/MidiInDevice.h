@@ -23,7 +23,7 @@ enum MidiSyncMessage { MSM_START, MSM_STOP, MSM_TEMPOTICK, MSM_CONTINUE };
 
 struct MidiSyncData : public I_ObservableData {
   MidiSyncMessage message_;
-  MidiSyncData(MidiSyncMessage msg) : message_(msg){};
+  MidiSyncData(MidiSyncMessage msg) : message_(msg) {};
 };
 
 class MidiInDevice : public Observable {
@@ -38,6 +38,16 @@ public:
   virtual bool IsRunning();
   virtual void Trigger();
 
+  // The USB host delivers already-validated complete messages with port
+  // identity; host packets bypass the shared byte parser.
+  void ProcessHostMessage(MidiMessage &message);
+
+  // Resets the byte parser. Used when the ordinary RX owner changes; the
+  // service reloads Program Change defaults around it.
+  void ResetParser();
+
+  MidiInputSource GetInputSource() const { return getInputSource(); }
+
   // Each MIDI channel keeps its currently selected program.
   void SetProgramForChannel(int midiChannel, uint8_t program);
   int GetProgramForChannel(int midiChannel) const;
@@ -45,7 +55,7 @@ public:
   virtual void poll() = 0;
 
 protected:
-  // Driver specific initialisation
+  // Driver specific initialisation. Exposed read-only via GetInputSource().
   virtual bool initDriver() = 0;
   virtual void closeDriver() = 0;
   virtual bool startDriver() = 0;

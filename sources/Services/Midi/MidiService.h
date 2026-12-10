@@ -15,9 +15,11 @@
 #define _MIDI_SERVICE_H_
 
 #include "ControlSurface/ApcMiniMk2Surface.h"
+#include "ControlSurface/ControlSurfaceBindings.h"
 #include "ControlSurface/ControlSurfaceTypes.h"
 #include "ControlSurface/IControlSurface.h"
 #include "ControlSurface/LaunchpadMiniMk3Surface.h"
+#include "ControlSurface/SmcMixerSurface.h"
 #include "Externals/etl/include/etl/vector.h"
 #include "Foundation/Observable.h"
 #include "Foundation/T_Factory.h"
@@ -75,6 +77,25 @@ public:
   uint32_t GetControlSurfaceSongWindowOffset() const;
   uint32_t GetControlSurfaceSongWindowRowCount() const;
 
+  //! USB host port lifecycle, reported by the adapter's TinyUSB callbacks.
+  void OnUsbHostMidiPortMounted(uint8_t slot, uint8_t interfaceNumber,
+                                uint16_t vendorId, uint16_t productId,
+                                uint8_t rxCableCount, uint8_t txCableCount);
+  void OnUsbHostMidiPortUmounted(uint8_t slot);
+  void OnUsbHostRoleChanged();
+  //! Routes one validated complete USB host MIDI message with its port
+  //! identity: bound surface first, then the ordinary RX owner.
+  void OnUsbHostMidiMessage(uint8_t slot, uint8_t cable, MidiMessage &message);
+  //! Resolves the ordinary/control-surface TX destination for a message that
+  //! is about to be queued. Channel messages prefer a second cable where the
+  //! port exposes one.
+  bool ResolveUsbHostTxTarget(bool channelMessage, uint8_t &slot,
+                              uint32_t &mountGeneration, uint8_t &cable);
+  bool IsUsbHostTxTargetMounted(uint8_t slot, uint32_t mountGeneration);
+  const ControlSurfaceBindings &GetControlSurfaceBindings() const {
+    return bindings_;
+  }
+
 protected:
   etl::vector<MidiInDevice *, 2> inList_;
   etl::vector<MidiOutDevice *, 2> outList_;
@@ -96,8 +117,10 @@ private:
   void flushOutQueue();
   void updateActiveDevicesList(unsigned short config);
   void updateActiveInputDevicesList(unsigned short config);
-  void configureControlSurface(int surfaceSelection);
   void reconcileControlSurfaceSelection();
+  void applyControlSurfaceBindings(bool surfacesEnabled);
+  void onOrdinaryRxOwnerChanged();
+  void feedOrdinaryHostMessage(MidiMessage &message);
   bool isUsbOutReservedForControlSurface(const MidiOutDevice *dev) const;
   bool isMessageAllowedWhileUsbReservedForControlSurface(
       MidiOutDevice *dev, const MidiMessage &message) const;
@@ -114,8 +137,12 @@ private:
 
   bool started_;
   bool sendSync_;
-  UsbHostControlSurfaceType activeDetectedControlSurfaceType_;
-  IControlSurface *controlSurface_;
+  ControlSurfaceBindings bindings_;
+  // True while the previous reconcile observed a different ordinary RX owner.
+  uint8_t lastOrdinaryRxSlot_;
+  IControlSurface *gridSurface_;
+  bool smcSurfaceBound_;
+  SmcMixerSurface smcMixerSurface_;
   ApcMiniMk2Surface apcMiniMk2Surface_;
   LaunchpadMiniMk3Surface launchpadMiniMk3Surface_;
 };

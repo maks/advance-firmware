@@ -13,6 +13,8 @@
 #include "Adapters/adv/system/charger.h"
 #include "Adapters/adv/usb/usb_audio_handoff.h"
 #include "FreeRTOS.h"
+#include "Services/Midi/ControlSurface/ControlSurfaceBindings.h"
+#include "Services/Midi/MidiMessage.h"
 #include "Services/Midi/MidiService.h"
 #include "System/Console/Trace.h"
 #include "System/Profiler/DWTProfiler.h"
@@ -32,19 +34,17 @@ constexpr uint8_t kUsbMidiTxMaxMsgLen = 13;
 // Live-mode refreshes send a large burst of SysEx updates. Keep enough queued
 // items for a full Launchpad Mini 8x8 refresh alongside ordinary MIDI traffic.
 constexpr UBaseType_t kUsbMidiTxQueueLen = 128;
-constexpr uint8_t kInvalidHostMidiIdx = 0xFF;
-constexpr uint8_t kPreferredHostMidiSingleCable = 0;
-constexpr uint8_t kPreferredHostMidiMultiCable = 1;
 constexpr uint32_t kUsbTaskTimeoutMs = 1;
-constexpr uint16_t kAkaiVendorId = 0x09E8;
-constexpr uint16_t kApcMiniMk2ProductId = 0x004F;
-constexpr uint16_t kNovationVendorId = 0x1235;
-constexpr uint16_t kLaunchpadMiniMk3ProductId = 0x0113;
-constexpr uint8_t kApcMiniMk2LedPortCable = 0;
 constexpr TickType_t kUsbHostEnumerationTimeoutTicks = pdMS_TO_TICKS(2000u);
 
+// Queued TX items carry the destination port identity captured when the
+// message was first queued. Work tagged with a stale mount generation is
+// rejected before it starts or continues on a port.
 struct UsbMidiTxItem {
   uint8_t len;
+  uint8_t slot;
+  uint32_t mountGeneration;
+  uint8_t cable;
   uint8_t data[kUsbMidiTxMaxMsgLen];
 };
 
@@ -58,13 +58,6 @@ bool g_pendingValid = false;
 uint32_t g_usbMidiTxDroppedItems = 0;
 bool g_usbMidiTxDropLogged = false;
 
-uint8_t g_hostMidiIdx = kInvalidHostMidiIdx;
-bool g_hostMidiMounted = false;
-uint8_t g_hostMidiRxCable = kPreferredHostMidiSingleCable;
-uint8_t g_hostMidiTxCable = kPreferredHostMidiSingleCable;
-uint16_t g_hostMidiVendorId = 0;
-uint16_t g_hostMidiProductId = 0;
-bool g_hostMidiIsApcMiniMk2 = false;
 bool g_usbHostDeviceAttached = false;
 bool g_usbHostDeviceEnumerated = false;
 TickType_t g_usbHostAttachTick = 0;
@@ -77,31 +70,7 @@ DWTProfileStats gUsbMidiQueueProfile = {
     .displayOrder_ = kProfileOrderUsbMidiQueue,
 };
 
-bool isApcMiniMk2(uint16_t vendorId, uint16_t productId) {
-  return (vendorId == kAkaiVendorId) && (productId == kApcMiniMk2ProductId);
-}
-
-bool isLaunchpadMiniMk3(uint16_t vendorId, uint16_t productId) {
-  return (vendorId == kNovationVendorId) &&
-         (productId == kLaunchpadMiniMk3ProductId);
-}
-
-void refreshControlSurfaceSelection() {
-  auto *midiService = MidiService::GetInstance();
-  if (midiService != nullptr) {
-    midiService->RefreshControlSurfaceSelection();
-  }
-}
-
-void resetHostMidiSelection() {
-  g_hostMidiIdx = kInvalidHostMidiIdx;
-  g_hostMidiMounted = false;
-  g_hostMidiRxCable = kPreferredHostMidiSingleCable;
-  g_hostMidiTxCable = kPreferredHostMidiSingleCable;
-  g_hostMidiVendorId = 0;
-  g_hostMidiProductId = 0;
-  g_hostMidiIsApcMiniMk2 = false;
-}
+MidiService *midiServiceInstance() { return MidiService::GetInstance(); }
 
 void resetUsbHostIndicatorState() {
   g_usbHostDeviceAttached = false;
@@ -160,41 +129,6 @@ void updateUsbHostEnumerationTimeoutState() {
   logHostPowerDiagnostics("usb-enum-timeout");
 }
 
-void selectHostMidiInterface(uint8_t idx, uint8_t interfaceNumber) {
-  if (g_hostMidiMounted && (g_hostMidiIdx != kInvalidHostMidiIdx) &&
-      (g_hostMidiIdx != idx)) {
-    tuh_itf_info_t currentInfo{};
-    if (tuh_midi_itf_get_info(g_hostMidiIdx, &currentInfo)) {
-      if (currentInfo.desc.bInterfaceNumber >= interfaceNumber) {
-        return;
-      }
-    }
-  }
-
-  g_hostMidiIdx = idx;
-  g_hostMidiMounted = true;
-  g_hostMidiRxCable = kPreferredHostMidiSingleCable;
-  g_hostMidiTxCable = kPreferredHostMidiSingleCable;
-}
-
-uint8_t preferredHostMidiCable(uint8_t cableCount) {
-  if (g_hostMidiIsApcMiniMk2) {
-    return kApcMiniMk2LedPortCable;
-  }
-
-  if (cableCount > 1u) {
-    return kPreferredHostMidiMultiCable;
-  }
-
-  return kPreferredHostMidiSingleCable;
-}
-void configureHostMidiCables(uint8_t rxCableCount, uint8_t txCableCount) {
-  g_hostMidiRxCable = preferredHostMidiCable(rxCableCount);
-  g_hostMidiTxCable = preferredHostMidiCable(txCableCount);
-}
-
-extern "C" void advUSBMidiHostFeedRxBytes(const uint8_t *bytes, uint16_t count);
-
 void ensureUsbMidiTxQueue() {
   if (g_usbMidiTxQueue != nullptr) {
     return;
@@ -211,8 +145,15 @@ void ensureUsbMidiTxQueue() {
 
 bool canQueueUsbMidiTx() {
   if (tuh_inited()) {
-    return g_hostMidiMounted && (g_hostMidiIdx != kInvalidHostMidiIdx) &&
-           tuh_midi_mounted(g_hostMidiIdx);
+    MidiService *midiService = midiServiceInstance();
+    if (midiService == nullptr) {
+      return false;
+    }
+    uint8_t slot = 0;
+    uint32_t mountGeneration = 0;
+    uint8_t cable = 0;
+    return midiService->ResolveUsbHostTxTarget(true, slot, mountGeneration,
+                                               cable);
   }
 
   if (tud_inited()) {
@@ -253,9 +194,16 @@ bool pumpNextItemDevice() {
 }
 
 bool pumpNextItemHost() {
-  if (!g_hostMidiMounted || (g_hostMidiIdx == kInvalidHostMidiIdx) ||
-      !tuh_midi_mounted(g_hostMidiIdx)) {
-    return false;
+  MidiService *midiService = midiServiceInstance();
+  if ((midiService == nullptr) ||
+      !midiService->IsUsbHostTxTargetMounted(g_pendingItem.slot,
+                                             g_pendingItem.mountGeneration) ||
+      !tuh_midi_mounted(g_pendingItem.slot)) {
+    // The mount is gone or was replaced; drop the remainder immediately so a
+    // partial SysEx never leaks onto a new mount.
+    g_pendingValid = false;
+    g_pendingOffset = 0;
+    return true;
   }
 
   const uint8_t remaining = g_pendingItem.len - g_pendingOffset;
@@ -265,7 +213,7 @@ bool pumpNextItemHost() {
   }
 
   const uint32_t written =
-      tuh_midi_stream_write(g_hostMidiIdx, g_hostMidiTxCable,
+      tuh_midi_stream_write(g_pendingItem.slot, g_pendingItem.cable,
                             g_pendingItem.data + g_pendingOffset, remaining);
   if (written == 0u) {
     return false;
@@ -296,9 +244,29 @@ void sendUSBMidiMessage(uint8_t const *midicmd, uint8_t len) {
     return;
   }
 
+  // Capture the destination port when the message is first queued. The grid
+  // binding wins for control-surface traffic; otherwise the earliest-mounted
+  // eligible ordinary port is used. Cable selection follows the message type:
+  // channel messages prefer a second cable where the port exposes one; SysEx,
+  // system common, and real-time messages use cable 0.
+  UsbMidiTxItem route{};
+  if (tuh_inited()) {
+    MidiService *midiService = midiServiceInstance();
+    if (midiService == nullptr) {
+      return;
+    }
+    const bool channelMessage = (midicmd[0] < 0xF0);
+    if (!midiService->ResolveUsbHostTxTarget(
+            channelMessage, route.slot, route.mountGeneration, route.cable)) {
+      return;
+    }
+  }
+
   uint8_t offset = 0;
   while (offset < len) {
-    UsbMidiTxItem item{};
+    UsbMidiTxItem item{.slot = route.slot,
+                       .mountGeneration = route.mountGeneration,
+                       .cable = route.cable};
     item.len = ((len - offset) > kUsbMidiTxMaxMsgLen)
                    ? kUsbMidiTxMaxMsgLen
                    : static_cast<uint8_t>(len - offset);
@@ -344,9 +312,8 @@ void pumpUSBMidiTxQueue() {
     g_usbMidiTxDropLogged = false;
   }
 
-  if (hostMode && g_hostMidiMounted && (g_hostMidiIdx != kInvalidHostMidiIdx) &&
-      tuh_midi_mounted(g_hostMidiIdx)) {
-    (void)tuh_midi_write_flush(g_hostMidiIdx);
+  if (hostMode && g_pendingValid && tuh_midi_mounted(g_pendingItem.slot)) {
+    (void)tuh_midi_write_flush(g_pendingItem.slot);
   }
 }
 
@@ -378,7 +345,12 @@ void resetUSBMidiSoftwareState() {
     xQueueReset(g_usbMidiTxQueue);
   }
 
-  resetHostMidiSelection();
+  // A USB role change invalidates every host MIDI record; bound surfaces are
+  // released and no port accepts traffic until a new mount reconciles.
+  if (MidiService *midiService = midiServiceInstance()) {
+    midiService->OnUsbHostRoleChanged();
+  }
+
   resetUsbHostIndicatorState();
   g_pendingItem = {};
   g_pendingOffset = 0;
@@ -430,28 +402,20 @@ extern "C" void tuh_midi_mount_cb(uint8_t idx,
   uint16_t vendorId = 0;
   uint16_t productId = 0;
   uint8_t interfaceNumber = 0xFF;
+  uint8_t rxCableCount = 0;
+  uint8_t txCableCount = 0;
   if (mount_cb_data != nullptr) {
     interfaceNumber = mount_cb_data->bInterfaceNumber;
+    rxCableCount = mount_cb_data->rx_cable_count;
+    txCableCount = mount_cb_data->tx_cable_count;
     (void)tuh_vid_pid_get(mount_cb_data->daddr, &vendorId, &productId);
   }
 
-  selectHostMidiInterface(idx, interfaceNumber);
-  if ((mount_cb_data != nullptr) && (idx == g_hostMidiIdx)) {
-    g_hostMidiVendorId = vendorId;
-    g_hostMidiProductId = productId;
-    g_hostMidiIsApcMiniMk2 = isApcMiniMk2(vendorId, productId);
-    configureHostMidiCables(mount_cb_data->rx_cable_count,
-                            mount_cb_data->tx_cable_count);
-    refreshControlSurfaceSelection();
-    Trace::Log(
-        "USBMIDI",
-        "selected host midi idx=%u itf=%u rxCable=%u txCable=%u "
-        "vid=%04x pid=%04x apc=%s",
-        static_cast<unsigned>(idx), static_cast<unsigned>(interfaceNumber),
-        static_cast<unsigned>(g_hostMidiRxCable),
-        static_cast<unsigned>(g_hostMidiTxCable),
-        static_cast<unsigned>(vendorId), static_cast<unsigned>(productId),
-        g_hostMidiIsApcMiniMk2 ? "yes" : "no");
+  // Record the interface in the port table and reconcile surface bindings
+  // before packets from this generation are handled.
+  if (MidiService *midiService = midiServiceInstance()) {
+    midiService->OnUsbHostMidiPortMounted(
+        idx, interfaceNumber, vendorId, productId, rxCableCount, txCableCount);
   }
 }
 
@@ -465,30 +429,12 @@ extern "C" void tuh_mount_cb(uint8_t daddr) {
 }
 
 extern "C" void tuh_midi_umount_cb(uint8_t idx) {
-  if (idx == g_hostMidiIdx) {
-    resetHostMidiSelection();
-    for (uint8_t otherIdx = 0; otherIdx < CFG_TUH_MIDI; ++otherIdx) {
-      if ((otherIdx != idx) && tuh_midi_mounted(otherIdx)) {
-        tuh_itf_info_t itfInfo{};
-        uint8_t interfaceNumber = 0xFF;
-        if (tuh_midi_itf_get_info(otherIdx, &itfInfo)) {
-          interfaceNumber = itfInfo.desc.bInterfaceNumber;
-        }
-        selectHostMidiInterface(otherIdx, interfaceNumber);
-        uint16_t vendorId = 0;
-        uint16_t productId = 0;
-        (void)tuh_vid_pid_get(itfInfo.daddr, &vendorId, &productId);
-        g_hostMidiVendorId = vendorId;
-        g_hostMidiProductId = productId;
-        g_hostMidiIsApcMiniMk2 = isApcMiniMk2(vendorId, productId);
-        configureHostMidiCables(tuh_midi_get_rx_cable_count(otherIdx),
-                                tuh_midi_get_tx_cable_count(otherIdx));
-        break;
-      }
-    }
-    g_pendingValid = false;
-    g_pendingOffset = 0;
-    refreshControlSurfaceSelection();
+  // Invalidate this slot's record and generation. Any queued or pending work
+  // tagged with the old generation is rejected before it starts; a partially
+  // sent message on this mount is dropped so it cannot leave an unterminated
+  // SysEx behind. Other mounted surfaces stay active.
+  if (MidiService *midiService = midiServiceInstance()) {
+    midiService->OnUsbHostMidiPortUmounted(idx);
   }
 }
 
@@ -519,34 +465,30 @@ extern "C" void tuh_midi_rx_cb(uint8_t idx, uint32_t xferred_bytes) {
     return;
   }
 
+  MidiService *midiService = midiServiceInstance();
+  if (midiService == nullptr) {
+    return;
+  }
+
+  // USB host packets bypass the shared byte parser: each packet is validated
+  // (CIN, status agreement, payload) and handed off as a complete message
+  // with its port identity. SysEx fragments are discarded because ordinary
+  // input has no SysEx consumer.
   uint8_t packet[4];
   while (tuh_midi_packet_read(idx, packet)) {
-    const uint8_t payloadLength = usbMidiPayloadLength(packet[0] & 0x0Fu);
-    if (payloadLength == 0u) {
+    uint8_t status = 0;
+    uint8_t data1 = MidiMessage::UNUSED_BYTE;
+    uint8_t data2 = MidiMessage::UNUSED_BYTE;
+    if (!UsbHostMidiIdentity::DecodePacket(packet, status, data1, data2)) {
       continue;
     }
 
-    advUSBMidiHostFeedRxBytes(&packet[1], payloadLength);
+    MidiMessage message(status, data1, data2);
+    midiService->OnUsbHostMidiMessage(idx, packet[0] >> 4, message);
   }
 }
 
 bool usbHostMidiMounted() { return canQueueUsbMidiTx() && tuh_inited(); }
-
-UsbHostControlSurfaceType usbHostControlSurfaceType() {
-  if (!usbHostMidiMounted()) {
-    return USB_HOST_CONTROL_SURFACE_NONE;
-  }
-
-  if (isApcMiniMk2(g_hostMidiVendorId, g_hostMidiProductId)) {
-    return USB_HOST_CONTROL_SURFACE_APC_MINI_MK2;
-  }
-
-  if (isLaunchpadMiniMk3(g_hostMidiVendorId, g_hostMidiProductId)) {
-    return USB_HOST_CONTROL_SURFACE_LAUNCHPAD_MINI_MK3;
-  }
-
-  return USB_HOST_CONTROL_SURFACE_NONE;
-}
 
 bool usbHostModeActive() { return tuh_inited(); }
 

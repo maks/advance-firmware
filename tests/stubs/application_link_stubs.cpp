@@ -253,6 +253,18 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
   gPlayerLastMidiInputSource = static_cast<int>(inputSource);
 }
 
+int Player::GetControlSurfaceChannelVolume(uint8_t) const { return 0; }
+
+void Player::ApplyControlSurfaceChannelVolume(uint8_t, int) {}
+
+void Player::ApplyControlSurfaceVoiceDelta(uint8_t, uint8_t, int) {}
+
+void Player::ControlSurfacePlay() {}
+
+void Player::ControlSurfaceStop() {}
+
+void Player::ControlSurfaceTransportToggle() {}
+
 void Player::OnMidiInputAssignmentChanged(uint8_t songChannel) {
   (void)songChannel;
 }

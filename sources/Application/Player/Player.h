@@ -213,6 +213,26 @@ public:
   void ReleaseMidiInputSource(MidiInputSource inputSource);
   void OnMidiInputAssignmentChanged(uint8_t songChannel);
 
+  // Audition-safe control-surface transport. Play starts from the current
+  // song row using the existing Song start and Live queue setup and is a
+  // no-op while any sequencing or audition is already active. Stop halts the
+  // sequencer, releases its voices, and preserves direct-note audition voices
+  // and their ownership. Both ignore file previews and offline resampling.
+  void ControlSurfacePlay();
+  void ControlSurfaceStop();
+  // Transport toggle for grid control surfaces, retaining their existing
+  // Live-mode gating while following the same audition rules.
+  void ControlSurfaceTransportToggle();
+
+  // Control-surface mixer and voice-parameter application. Faders use the
+  // current project channel volume; voice deltas resolve the instrument on
+  // every turn (the mixer-assigned channel instrument while sequencing, the
+  // edited instrument while stopped).
+  int GetControlSurfaceChannelVolume(uint8_t songChannel) const;
+  void ApplyControlSurfaceChannelVolume(uint8_t songChannel, int volume);
+  void ApplyControlSurfaceVoiceDelta(uint8_t songChannel, uint8_t encoderIndex,
+                                     int delta);
+
   void FillControlSurfaceState(ControlSurfaceState &state, int windowOffset,
                                int matrixSize);
 
@@ -258,6 +278,7 @@ private:
                       DirectNoteChannelState &state);
   void StopDirectNote(unsigned short channel, DirectNoteChannelState &state);
   void stopLocked(PlayerStopMode stopMode);
+  void stopSequencerLocked(bool preserveMidiAudition);
   bool shouldStopSelectionRenderAtChainRow(int channel, int nextChainRow) const;
   bool shouldStopSelectionRenderAtPhraseRow(int channel,
                                             int nextPhraseRow) const;

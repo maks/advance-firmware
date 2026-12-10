@@ -25,7 +25,10 @@ proper operation of such devices with the Advance. Xiphonics also takes no respo
 The only compatible MIDI controllers for the control surface feature are: 
 
 * [Akai APC mini mk3](https://www.akaipro.com/mpk-mini-mk3/)
-* [Novation LaunchPad mk3](https://novationmusic.com/products/launchkey-mini-mk3). 
+* [Novation LaunchPad mk3](https://novationmusic.com/products/launchkey-mini-mk3).
+* [M-VAVE SMC-Mixer](https://device.report/m/5b9ccd9b9645219f07aacd143715420b9d9a17f84fde85c8ce487b20d85ab17b) (DAW mode, Mackie Control)
+
+The Launchpad Mini Mk3 and the APC Mini Mk2 keep their existing Live-mode grid behavior. The SMC-Mixer works at the same time as a Launchpad Mini Mk3: the Launchpad continues to launch song chains in Live mode, while the SMC-Mixer provides channel faders, transport, and voice-parameter encoders from any screen.
 
 The only compatible USB Hubs that can be used with the above controls to connect to the Advance are:
 
@@ -152,11 +155,62 @@ The Launchpad LEDs reflect the current live state:
 * Currently playing steps are shown in pulsing green
 * While the mute modifier is held, the grid column shows (red) mute state for each channel
 
+## M-VAVE SMC-Mixer
+
+The SMC-Mixer connects over USB MIDI and presents itself to the Advance as a Mackie Control surface when it is switched to **DAW mode** (selected on the device itself). It works alongside a Launchpad Mini Mk3 on a compatible USB hub, and its controls are active from any screen whenever a project is loaded — they are not limited to Live mode.
+
+### Setup
+
+* Switch the SMC-Mixer to **DAW mode** using its mode control before connecting it to the Advance.
+* Connect the SMC-Mixer to the Advance directly or through one of the compatible USB hubs above, together with the Launchpad Mini Mk3 if you use both.
+* The control surface setting on the device (MIDI → Control Surface) must be **Auto** for the SMC-Mixer to be picked up automatically.
+
+### Faders
+
+The **8 channel faders** control the project mixer levels of song channels 1–8:
+
+* Fader movement uses pickup: the level only starts changing once the fader reaches (or crosses) the level currently applied by the software.
+* If the mixer level is changed from the Advance screen while you are moving a fader, pickup restarts against the new level.
+
+### Transport
+
+* **Play** starts the sequencer from the current song row using the normal song start / Live queue setup. It is a no-op if Song, Live, Chain, or Phrase playback is already running, and it is ignored while an audition is active.
+* **Stop** (the pause-labelled button) stops the sequencer. Voices held by a direct-note audition keep sounding and remain yours to release.
+* Transport works from any screen and does not disturb file previews or selection resampling.
+
+### Select buttons
+
+* **Select 1–8** chooses which song channel the eight encoders edit. Selecting a channel does not move the tracker cursor.
+
+### Encoders
+
+The **8 rotary encoders** edit the voice parameters of the instrument on the selected song channel:
+
+| Encoder | Parameter |
+|---|---|
+| 1 | Filter cutoff |
+| 2 | Filter resonance |
+| 3 | Amp level |
+| 4 | Pan |
+| 5 | Filter attack |
+| 6 | Filter decay |
+| 7 | Filter sustain |
+| 8 | Filter release |
+
+* While the sequencer is running, the encoders edit the instrument currently assigned to the selected song channel by the mixer.
+* While the sequencer is stopped, the encoders edit the instrument currently selected for editing on the Advance, so you can program sounds before playback.
+* Each encoder tick moves one step and picks up from the parameter's current value, so external edits are always reflected. Instruments without a modern audio voice ignore the encoders.
+
+### Limitations
+
+* The SMC-Mixer's own display/LED feedback is not driven by the Advance in this first release.
+* The SMC-Mixer must be in DAW mode; in User mode it is not recognized.
+
 ## General Notes
 
 ### When Control Surface is Active
 
-Control surface integration is active only when the Advance is in **Live mode** and compatible USB control surface isconnected and detected.
+The Launchpad Mini Mk3 and APC Mini Mk2 grid and transport integration is active only when the Advance is in **Live mode** and a compatible USB control surface is connected and detected. The SMC-Mixer's faders, encoders, select buttons, and transport work from any screen while a project is loaded.
 
 ### Song Window Sync
 
@@ -166,6 +220,7 @@ Both controllers support automatic song window scrolling to keep the visible por
 
 Current control surface support is intentionally focused:
 
-* It is only active in **Live mode**
+* The Launchpad Mini Mk3 and APC Mini Mk2 grid controls are only active in **Live mode**; the SMC-Mixer works in any mode
 * Fader control on the APC Mini Mk2 is limited to channel and master volume
+* The SMC-Mixer provides no LED feedback yet
 * Not all buttons are assigned (some are reserved for future features)

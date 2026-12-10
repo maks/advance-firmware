@@ -31,7 +31,7 @@ MidiInDevice::MidiInDevice(const char *name)
   }
 };
 
-MidiInDevice::~MidiInDevice(){};
+MidiInDevice::~MidiInDevice() {};
 
 bool MidiInDevice::Init() { return initDriver(); };
 
@@ -117,8 +117,8 @@ void MidiInDevice::onMidiTempoTick() {
   NotifyObservers();
 };
 
-void MidiInDevice::queueEvent(MidiEvent &event){
-    // TODO: queue the event
+void MidiInDevice::queueEvent(MidiEvent &event) {
+  // TODO: queue the event
 };
 
 void MidiInDevice::onDriverMessage(MidiMessage &message) {
@@ -129,9 +129,17 @@ void MidiInDevice::onDriverMessage(MidiMessage &message) {
   }
 };
 
-void MidiInDevice::Trigger(){
-    // No-op: events are handled immediately in onDriverMessage.
+void MidiInDevice::Trigger() {
+  // No-op: events are handled immediately in onDriverMessage.
 };
+
+void MidiInDevice::ProcessHostMessage(MidiMessage &message) {
+  // Complete USB host messages enter at the message level, exactly like a
+  // fully parsed byte-stream message.
+  onDriverMessage(message);
+}
+
+void MidiInDevice::ResetParser() { resetParserState(); }
 
 void MidiInDevice::treatChannelEvent(MidiMessage &event) {
 

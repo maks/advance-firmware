@@ -16,8 +16,6 @@
 
 #include "Services/Midi/MidiInDevice.h"
 
-extern "C" void advUSBMidiHostFeedRxBytes(const uint8_t *bytes, uint16_t count);
-
 class advUSBMidiInDevice : public MidiInDevice {
 public:
   advUSBMidiInDevice(const char *name);
@@ -31,8 +29,6 @@ public:
   virtual void poll();
 
 protected:
-  friend void advUSBMidiHostFeedRxBytes(const uint8_t *bytes, uint16_t count);
-
   virtual bool initDriver() { return true; };
   virtual bool startDriver() { return true; };
   virtual void stopDriver() {}
