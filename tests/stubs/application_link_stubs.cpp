@@ -259,6 +259,10 @@ void Player::ApplyControlSurfaceChannelVolume(uint8_t, int) {}
 
 void Player::ApplyControlSurfaceVoiceDelta(uint8_t, uint8_t, int) {}
 
+void Player::SetChannelMute(int, bool) {}
+
+bool Player::IsChannelMuted(int) { return false; }
+
 void Player::ControlSurfacePlay() {}
 
 void Player::ControlSurfaceStop() {}

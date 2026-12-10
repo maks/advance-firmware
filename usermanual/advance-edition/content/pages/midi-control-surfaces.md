@@ -178,6 +178,13 @@ The **8 channel faders** control the project mixer levels of song channels 1–8
 * **Stop** (the pause-labelled button) stops the sequencer. Voices held by a direct-note audition keep sounding and remain yours to release.
 * Transport works from any screen and does not disturb file previews or selection resampling.
 
+### Mute and Solo buttons
+
+* **Mute 1–8** toggles the mute of song channels 1–8, the same as the mute action on the grid surfaces. It works in both Song and Live mode.
+* **Solo 1–8** solos song channels 1–8: while at least one channel is soloed, all other channels are muted. Pressing Solo on a soloed channel again turns the solo off and restores the previously muted channels.
+* A channel you mute yourself with the **Mute** button keeps its mute when a solo ends; only the mutes applied by the solo are released automatically.
+* Stopping playback or changing the project releases all solos.
+
 ### Select buttons
 
 * **Select 1–8** chooses which song channel the eight encoders edit. Selecting a channel does not move the tracker cursor.
@@ -203,7 +210,7 @@ The **8 rotary encoders** edit the voice parameters of the instrument on the sel
 
 ### Limitations
 
-* The SMC-Mixer's own display/LED feedback is not driven by the Advance in this first release.
+* The SMC-Mixer's own display/LED feedback is not driven by the Advance in this first release: the Mute and Solo lamps do not reflect the Advance's mute/solo state.
 * The SMC-Mixer must be in DAW mode; in User mode it is not recognized.
 
 ## General Notes

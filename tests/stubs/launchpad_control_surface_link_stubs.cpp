@@ -35,6 +35,7 @@ int gSmcVoiceDeltaCallCount = 0;
 int gSmcLastVoiceDeltaChannel = -1;
 int gSmcLastVoiceDeltaEncoder = -1;
 int gSmcLastVoiceDeltaValue = 0;
+bool gSmcChannelMutes[kTestChannelCount] = {false};
 } // namespace
 
 void ResetSmcPlayerTestState() {
@@ -48,6 +49,9 @@ void ResetSmcPlayerTestState() {
   gSmcLastVoiceDeltaChannel = -1;
   gSmcLastVoiceDeltaEncoder = -1;
   gSmcLastVoiceDeltaValue = 0;
+  for (bool &mute : gSmcChannelMutes) {
+    mute = false;
+  }
 }
 
 void SetSmcTestChannelVolume(int channel, int volume) {
@@ -69,6 +73,28 @@ int GetSmcLastVoiceDeltaChannel() { return gSmcLastVoiceDeltaChannel; }
 int GetSmcLastVoiceDeltaEncoder() { return gSmcLastVoiceDeltaEncoder; }
 
 int GetSmcLastVoiceDeltaValue() { return gSmcLastVoiceDeltaValue; }
+
+void Player::SetChannelMute(int channel, bool mute) {
+  if ((channel >= 0) && (channel < kTestChannelCount)) {
+    gSmcChannelMutes[channel] = mute;
+  }
+}
+
+bool Player::IsChannelMuted(int channel) {
+  return (channel >= 0) && (channel < kTestChannelCount) &&
+         gSmcChannelMutes[channel];
+}
+
+void SetSmcTestChannelMute(int channel, bool mute) {
+  if ((channel >= 0) && (channel < kTestChannelCount)) {
+    gSmcChannelMutes[channel] = mute;
+  }
+}
+
+bool GetSmcTestChannelMute(int channel) {
+  return (channel >= 0) && (channel < kTestChannelCount) &&
+         gSmcChannelMutes[channel];
+}
 
 void ResetLaunchpadControlSurfaceTestState() {
   gPlayerSongStartButtonCallCount = 0;
@@ -271,16 +297,6 @@ QueueingMode Player::GetQueueingMode(int i) {
 unsigned char Player::GetQueuePosition(int i) {
   (void)i;
   return 0;
-}
-
-void Player::SetChannelMute(int channel, bool mute) {
-  (void)channel;
-  (void)mute;
-}
-
-bool Player::IsChannelMuted(int channel) {
-  (void)channel;
-  return false;
 }
 
 void Player::FillControlSurfaceState(ControlSurfaceState &state,

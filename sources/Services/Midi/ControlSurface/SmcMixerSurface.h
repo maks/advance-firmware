@@ -18,8 +18,9 @@ struct MidiMessage;
 
 // M-VAVE SMC-Mixer in DAW mode. The unit presents itself as a Mackie Control
 // surface: eight faders as pitch bend on MIDI channels 1-8, eight relative
-// encoders as CC 16-23 on MIDI channel 1, transport on notes 94/93, and
-// channel select on notes 24-31, all on MIDI channel 1.
+// encoders as CC 16-23 on MIDI channel 1, transport on notes 94/93, channel
+// select on notes 24-31, mute on notes 16-23, and solo on notes 8-15, all on
+// MIDI channel 1. Mute and solo apply in both Song and Live mode.
 //
 // The surface has no song grid and sends no feedback in the first release, so
 // it keeps its own input state without grid viewport or LED machinery.
@@ -75,12 +76,21 @@ private:
   void HandleEncoder(int encoderIndex, uint8_t ccValue);
   void HandleNoteOn(int note, uint8_t velocity);
   void HandleNoteRelease(int note);
+  void HandleMutePress(int channel);
+  void HandleSoloPress(int channel);
+  // Applies the solo set: with any solo active, channels outside the set are
+  // muted; releasing a solo restores only the mutes the solo logic applied.
+  void ApplySoloState();
 
   static constexpr uint8_t kMidiChannel = 0; // MIDI channel 1
   static constexpr uint8_t kPlayNote = 94;
   static constexpr uint8_t kStopNote = 93;
   static constexpr uint8_t kSelectNoteMin = 24;
   static constexpr uint8_t kSelectNoteMax = 31;
+  static constexpr uint8_t kSoloNoteMin = 8;
+  static constexpr uint8_t kSoloNoteMax = 15;
+  static constexpr uint8_t kMuteNoteMin = 16;
+  static constexpr uint8_t kMuteNoteMax = 23;
   static constexpr uint8_t kEncoderCcMin = 16;
   static constexpr uint8_t kEncoderCcMax = 23;
   // Observed SMC-Mixer pitch bend maximum.
@@ -96,5 +106,8 @@ private:
   bool playHeld_;
   bool stopHeld_;
   bool selectHeld_[kFaderCount];
+  // Solo toggle state and whether the solo logic currently mutes the channel.
+  bool soloed_[kFaderCount];
+  bool soloMuted_[kFaderCount];
   FaderState faders_[kFaderCount];
 };

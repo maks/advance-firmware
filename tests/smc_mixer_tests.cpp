@@ -16,6 +16,8 @@
 void ResetSmcPlayerTestState();
 void SetSmcTestChannelVolume(int channel, int volume);
 int GetSmcTestChannelVolume(int channel);
+void SetSmcTestChannelMute(int channel, bool mute);
+bool GetSmcTestChannelMute(int channel);
 int GetSmcVolumeApplyCount();
 int GetSmcPlayCallCount();
 int GetSmcStopCallCount();
@@ -554,6 +556,89 @@ TEST_CASE("Transport buttons fire once per press on MIDI channel 1") {
   surface.OnMidiMessage(stopRelease);
   surface.OnMidiMessage(stop);
   CHECK(GetSmcStopCallCount() == 2);
+}
+
+TEST_CASE("Mute buttons toggle their channel on the press edge") {
+  ResetSmcPlayerTestState();
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  // Mute note 16 toggles channel 0.
+  MidiMessage mutePress = NoteOn(16, 127);
+  surface.OnMidiMessage(mutePress);
+  CHECK(GetSmcTestChannelMute(0));
+  // Release is inert; a repeated press toggles back.
+  MidiMessage muteRelease = NoteOff(16);
+  surface.OnMidiMessage(muteRelease);
+  CHECK(GetSmcTestChannelMute(0));
+  surface.OnMidiMessage(mutePress);
+  CHECK_FALSE(GetSmcTestChannelMute(0));
+
+  // Mute note 23 addresses channel 7.
+  MidiMessage lastMute = NoteOn(23, 127);
+  surface.OnMidiMessage(lastMute);
+  CHECK(GetSmcTestChannelMute(7));
+}
+
+TEST_CASE("Solo mutes the other channels and restores them on release") {
+  ResetSmcPlayerTestState();
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  // Solo channel 0 (note 8) mutes channels 1-7.
+  MidiMessage soloPress = NoteOn(8, 127);
+  surface.OnMidiMessage(soloPress);
+  CHECK_FALSE(GetSmcTestChannelMute(0));
+  for (int channel = 1; channel < 8; channel++) {
+    CHECK(GetSmcTestChannelMute(channel));
+  }
+
+  // A second solo keeps both channels audible.
+  MidiMessage secondSolo = NoteOn(9, 127);
+  surface.OnMidiMessage(secondSolo);
+  CHECK_FALSE(GetSmcTestChannelMute(1));
+  CHECK(GetSmcTestChannelMute(2));
+
+  // Un-soloing both restores every channel.
+  MidiMessage soloRelease = NoteOff(8);
+  surface.OnMidiMessage(soloRelease);
+  surface.OnMidiMessage(soloPress);
+  MidiMessage secondRelease = NoteOff(9);
+  surface.OnMidiMessage(secondRelease);
+  surface.OnMidiMessage(secondSolo);
+  for (int channel = 0; channel < 8; channel++) {
+    CHECK_FALSE(GetSmcTestChannelMute(channel));
+  }
+}
+
+TEST_CASE("Solo preserves a manual mute and reset releases solo mutes") {
+  ResetSmcPlayerTestState();
+  SetSmcTestChannelMute(2, true); // User-muted before any solo.
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  MidiMessage soloPress = NoteOn(8, 127);
+  surface.OnMidiMessage(soloPress);
+  CHECK(GetSmcTestChannelMute(2)); // The user's mute stays untouched.
+  CHECK(GetSmcTestChannelMute(1)); // Solo-muted.
+
+  // A second press toggles the solo off; only solo-applied mutes restore.
+  surface.OnMidiMessage(soloPress);
+  CHECK_FALSE(GetSmcTestChannelMute(1));
+  CHECK(GetSmcTestChannelMute(2)); // The user's mute persists.
+
+  // Solo again; the reset releases the solo mutes but not the manual one.
+  surface.OnMidiMessage(soloPress);
+  CHECK(GetSmcTestChannelMute(1));
+  surface.ResetInteractionState();
+  CHECK_FALSE(GetSmcTestChannelMute(1));
+  CHECK(GetSmcTestChannelMute(2));
 }
 
 TEST_CASE("Unsupported SMC messages are consumed, not passed to instruments") {

@@ -85,6 +85,59 @@ void SmcMixerSurface::ResetInteractionState() {
   for (FaderState &fader : faders_) {
     fader = FaderState{};
   }
+  // Release channels the solo logic muted so a reset never leaves a channel
+  // inaudible without a solo state to justify it.
+  for (int channel = 0; channel < kFaderCount; channel++) {
+    if (soloMuted_[channel]) {
+      soloMuted_[channel] = false;
+      if (player_ != nullptr) {
+        player_->SetChannelMute(channel, false);
+      }
+    }
+  }
+  for (bool &soloed : soloed_) {
+    soloed = false;
+  }
+}
+
+void SmcMixerSurface::HandleMutePress(int channel) {
+  if ((player_ == nullptr) || (channel < 0) || (channel >= kFaderCount)) {
+    return;
+  }
+  player_->SetChannelMute(channel, !player_->IsChannelMuted(channel));
+}
+
+void SmcMixerSurface::HandleSoloPress(int channel) {
+  if ((player_ == nullptr) || (channel < 0) || (channel >= kFaderCount)) {
+    return;
+  }
+  soloed_[channel] = !soloed_[channel];
+  ApplySoloState();
+}
+
+void SmcMixerSurface::ApplySoloState() {
+  if (player_ == nullptr) {
+    return;
+  }
+
+  bool anySolo = false;
+  for (bool soloed : soloed_) {
+    anySolo = anySolo || soloed;
+  }
+
+  for (int channel = 0; channel < kFaderCount; channel++) {
+    if (anySolo && !soloed_[channel]) {
+      if (!player_->IsChannelMuted(channel)) {
+        player_->SetChannelMute(channel, true);
+        soloMuted_[channel] = true;
+      }
+    } else if (soloMuted_[channel]) {
+      // Un-soloing restores the channel; a manual mute in the meantime is
+      // left as the user set it because it was already muted.
+      player_->SetChannelMute(channel, false);
+      soloMuted_[channel] = false;
+    }
+  }
 }
 
 int32_t SmcMixerSurface::ScaleFaderToVolume(int32_t raw) {
@@ -221,6 +274,23 @@ void SmcMixerSurface::HandleNoteOn(int note, uint8_t velocity) {
     } else {
       selectHeld_[selectIndex] = false;
     }
+    return;
+  }
+
+  if ((note >= kSoloNoteMin) && (note <= kSoloNoteMax)) {
+    // Solo toggles on the press edge; the release only clears the button.
+    if (pressed) {
+      HandleSoloPress(note - kSoloNoteMin);
+    }
+    return;
+  }
+
+  if ((note >= kMuteNoteMin) && (note <= kMuteNoteMax)) {
+    // Mute toggles on the press edge, matching the grid surfaces.
+    if (pressed) {
+      HandleMutePress(note - kMuteNoteMin);
+    }
+    return;
   }
 }
 
