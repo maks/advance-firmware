@@ -21,6 +21,9 @@ int GetPlayerLastMidiChannel();
 int GetPlayerLastMidiInstrument();
 int GetPlayerLastMidiNote();
 int GetPlayerLastMidiInputSource();
+int GetPlayerApplyMidiChannelCcCallCount();
+int GetPlayerLastMidiCc();
+int GetPlayerLastMidiCcValue();
 
 namespace {
 
@@ -154,6 +157,30 @@ TEST_CASE("MidiInDevice stop releases notes owned by its input source") {
   CHECK(GetPlayerReleaseMidiInputSourceCallCount() == 1);
   CHECK(GetPlayerLastMidiInputSource() ==
         static_cast<int>(MidiInputSource::Usb));
+}
+
+TEST_CASE(
+    "MidiInDevice forwards control changes to the player channel handler") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device(MidiInputSource::Usb);
+  REQUIRE(device.Start());
+
+  // CC 80 (channel mute toggle) on MIDI channel 3, i.e. 0-based index 2.
+  MidiMessage muteToggle(MidiMessage::MIDI_CONTROL_CHANGE | 2, 80, 127);
+  device.EmitMessage(muteToggle);
+
+  CHECK(GetPlayerApplyMidiChannelCcCallCount() == 1);
+  CHECK(GetPlayerLastMidiChannel() == 2);
+  CHECK(GetPlayerLastMidiCc() == 80);
+  CHECK(GetPlayerLastMidiCcValue() == 127);
+  CHECK(GetPlayerLastMidiInputSource() ==
+        static_cast<int>(MidiInputSource::Usb));
+
+  // Control changes are ignored while the device is stopped.
+  device.Stop();
+  device.EmitMessage(muteToggle);
+  CHECK(GetPlayerApplyMidiChannelCcCallCount() == 1);
 }
 
 TEST_CASE(
