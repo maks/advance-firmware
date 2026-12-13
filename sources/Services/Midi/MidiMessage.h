@@ -66,6 +66,9 @@ struct MidiMessage : public I_ObservableData {
 // MIDI Control Change numbers used throughout the firmware
 enum MidiCC {
   CC_VOLUME = 0x07,
+  // Channel mute toggle: every message on a channel toggles that song
+  // channel's mute state; the CC value is ignored.
+  CC_CHANNEL_MUTE = 0x50,
   // All Notes Off (CC 123) – clears any lingering notes on a channel
   CC_ALL_NOTES_OFF = 0x7B
 };

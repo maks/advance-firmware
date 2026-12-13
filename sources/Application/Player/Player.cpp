@@ -24,6 +24,7 @@
 #include "Application/Views/BaseClasses/ViewEvent.h"
 #include "Application/Views/DslibraryExtractor.h"
 #include "PlayerMixer.h"
+#include "Services/Midi/MidiMessage.h"
 #include "Services/Midi/MidiService.h"
 #include "System/Console/n_assert.h"
 #include "System/Profiler/DWTProfiler.h"
@@ -2091,8 +2092,17 @@ void Player::ApplyMidiVoiceCC(MidiInputSource inputSource, uint8_t midiChannel,
 void Player::ApplyMidiChannelCC(MidiInputSource inputSource,
                                 uint8_t midiChannel, uint8_t cc,
                                 uint8_t value) {
-  if (!project_ || midiChannel >= SONG_CHANNEL_COUNT || cc != 7 ||
-      value > 127) {
+  if (!project_ || midiChannel >= SONG_CHANNEL_COUNT || value > 127) {
+    return;
+  }
+
+  if (cc == CC_CHANNEL_MUTE) {
+    // The CC value is ignored: every message toggles the channel mute.
+    SetChannelMute(midiChannel, !IsChannelMuted(midiChannel));
+    return;
+  }
+
+  if (cc != CC_VOLUME) {
     return;
   }
 
