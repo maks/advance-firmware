@@ -133,9 +133,21 @@ bool DecodePacket(const uint8_t packet[4], uint8_t &status, uint8_t &data1,
     return true;
   }
 
+  case 0xF: { // Single byte: system real-time messages.
+    // USB-MIDI 1.0 Table 4-1: CIN 0xF carries a single MIDI byte. Only
+    // real-time statuses (0xF8..0xFF) are meaningful for ordinary input;
+    // anything else, such as a SysEx terminator, is rejected.
+    const uint8_t first = packet[1];
+    if (first < kSystemRealTimeMinStatus) {
+      return false;
+    }
+    status = first;
+    return true;
+  }
+
   default:
-    // SysEx fragments (CIN 0x2..0x7 and single-byte SysEx 0xF) and unknown
-    // CINs are dropped: ordinary input has no SysEx consumer.
+    // System common (CIN 0x2..0x3), SysEx fragments (CIN 0x4..0x7), and
+    // reserved CINs are dropped: ordinary input has no consumer for them.
     return false;
   }
 }

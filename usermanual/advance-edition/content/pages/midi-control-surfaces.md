@@ -27,6 +27,7 @@ The only compatible MIDI controllers for the control surface feature are:
 * [Akai APC mini mk3](https://www.akaipro.com/mpk-mini-mk3/)
 * [Novation LaunchPad mk3](https://novationmusic.com/products/launchkey-mini-mk3).
 * [M-VAVE SMC-Mixer](https://device.report/m/5b9ccd9b9645219f07aacd143715420b9d9a17f84fde85c8ce487b20d85ab17b) (DAW mode, Mackie Control)
+* Teenage Engineering SP-1 with the community [feldd](https://feldd.com/sp-1) firmware (USB-MIDI mode)
 
 The Launchpad Mini Mk3 and the APC Mini Mk2 keep their existing Live-mode grid behavior. The SMC-Mixer works at the same time as a Launchpad Mini Mk3: the Launchpad continues to launch song chains in Live mode, while the SMC-Mixer provides channel faders, transport, and voice-parameter encoders from any screen.
 
@@ -212,6 +213,42 @@ The **8 rotary encoders** edit the voice parameters of the instrument on the sel
 ### Limitations
 
 * The SMC-Mixer must be in DAW mode; in User mode it is not recognized.
+
+## Teenage Engineering SP-1 (feldd firmware)
+
+The SP-1 works with the Advance only when running the unofficial community firmware [feldd](https://feldd.com/sp-1), which turns it into a generic USB-MIDI controller configured from a browser. The Advance does not treat it as a control surface: it is ordinary MIDI input, so its faders and mute buttons work from any screen while a project is loaded and the `MIDI IN` device setting is enabled. The MIDI **Control Surface** setting does not apply.
+
+### Setup
+
+1. Flash feldd onto the SP-1 and open its configurator at feldd.com in a Chromium-based browser.
+2. Enable `MIDI IN` on the Advance's Device screen.
+3. Create two profiles, one per bank of four song channels, and map the controls as follows:
+
+| Control | Profile for channels 1–4 | Profile for channels 5–8 |
+|---|---|---|
+| Faders 1–4 | CC 7 on MIDI channels 1–4 | CC 7 on MIDI channels 5–8 |
+| Track buttons 1–4 | CC 80, toggle type, MIDI channels 1–4 | CC 80, toggle type, MIDI channels 5–8 |
+
+4. Swap between the two banks by stepping profiles with **•• + Vol** on the SP-1.
+
+Use the **set-on-press** or **toggle** button type for the track buttons. Do not use the **momentary** type: it sends a message on press and again on release, so each press toggles the mute twice and nothing changes.
+
+### Transport
+
+The SP-1's Play button can start and stop the sequencer: set it to feldd's **transport** button type with **value 0** (play/stop toggle). This sends MIDI real-time Start and Stop messages, which the Advance handles like the play button on the Song screen. Note that the toggle follows the SP-1's own internal play state, so after starting or stopping playback from the Advance's screens the next button press may not match what is displayed.
+
+### Faders
+
+Fader movement uses the same CC 7 pickup behaviour as any other controller: the channel level only starts changing once the fader reaches the level currently applied by the software.
+
+### Mute buttons
+
+Each track button toggles the mute of its song channel, the same as the CC 80 mute convention and the mute buttons on the control surfaces. It works in both Song and Live mode.
+
+### Limitations
+
+* The SP-1's track LEDs cannot be driven over MIDI — feldd controls them from a host application — so mute and channel state is only visible on the Advance's screens.
+* Buttons must be mapped to MIDI in the feldd configurator; keystroke mappings are not recognised.
 
 ## General Notes
 

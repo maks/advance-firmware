@@ -146,6 +146,15 @@ TEST_CASE("System real-time and system common pass; SysEx and cables drain") {
   REQUIRE(UsbHostMidiIdentity::DecodePacket(clock, status, data1, data2));
   CHECK(status == 0xF8);
 
+  // Single-byte real-time (CIN 0xF): transport Start/Stop as sent by the
+  // feldd SP-1 firmware.
+  const uint8_t start[4] = {PacketHeader(0xF, 0), 0xFA, 0, 0};
+  REQUIRE(UsbHostMidiIdentity::DecodePacket(start, status, data1, data2));
+  CHECK(status == 0xFA);
+  const uint8_t stop[4] = {PacketHeader(0xF, 0), 0xFC, 0, 0};
+  REQUIRE(UsbHostMidiIdentity::DecodePacket(stop, status, data1, data2));
+  CHECK(status == 0xFC);
+
   // System common (CIN 0xE).
   const uint8_t spp[4] = {PacketHeader(0xE, 0), 0xF2, 0x00, 0x01};
   REQUIRE(UsbHostMidiIdentity::DecodePacket(spp, status, data1, data2));
