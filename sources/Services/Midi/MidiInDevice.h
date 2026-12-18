@@ -23,7 +23,7 @@ enum MidiSyncMessage { MSM_START, MSM_STOP, MSM_TEMPOTICK, MSM_CONTINUE };
 
 struct MidiSyncData : public I_ObservableData {
   MidiSyncMessage message_;
-  MidiSyncData(MidiSyncMessage msg) : message_(msg) {};
+  MidiSyncData(MidiSyncMessage msg) : message_(msg){};
 };
 
 class MidiInDevice : public Observable {
