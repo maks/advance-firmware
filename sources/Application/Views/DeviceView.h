@@ -34,7 +34,7 @@ public:
   virtual void ProcessButtonMask(unsigned short mask, bool pressed);
   virtual void DrawView();
   void AnimationUpdate() override;
-  virtual void OnPlayerUpdate(PlayerEventType, unsigned int) {};
+  virtual void OnPlayerUpdate(PlayerEventType, unsigned int){};
   virtual void OnFocus();
   void OnFocusLost() override;
 

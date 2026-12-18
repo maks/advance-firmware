@@ -30,7 +30,7 @@ advMidiService::advMidiService()
   inList_.insert(inList_.end(), &usbMidiInDevice_);
 };
 
-advMidiService::~advMidiService() {};
+advMidiService::~advMidiService(){};
 
 void advMidiService::poll() {
   // Poll all MIDI input devices

@@ -19,7 +19,7 @@ advUSBMidiOutDevice::advUSBMidiOutDevice(const char *name)
 
 bool advUSBMidiOutDevice::Init() { return true; }
 
-void advUSBMidiOutDevice::Close() {};
+void advUSBMidiOutDevice::Close(){};
 
 bool advUSBMidiOutDevice::Start() { return true; };
 
