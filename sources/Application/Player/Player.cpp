@@ -133,6 +133,8 @@ Player::Player() : Observable(&observers_), mixer_() {
   ResetAllMidiPickups();
 
   isRunning_ = false;
+  midiPaused_ = false;
+  resumeSongRow_ = -1;
   viewData_ = 0;
 
   lastSongPos_ = 0;
@@ -214,6 +216,7 @@ void Player::Start(PlayMode mode, bool forceSongMode, MixerServiceMode msmMode,
   }
 
   mixer_.Lock();
+  midiPaused_ = false;
   directNoteAuditionState_.Clear();
   midiInputNoteState_.Clear();
   midiNoteTracker_.clear();
@@ -246,6 +249,11 @@ void Player::Start(PlayMode mode, bool forceSongMode, MixerServiceMode msmMode,
     playPos = selectionRender_.startSongRow;
   } else if (songLoopRange_.active) {
     playPos = songLoopRange_.startRow;
+  }
+  // A held MIDI pause resumes at the row captured when it was taken.
+  if (resumeSongRow_ >= 0) {
+    playPos = resumeSongRow_;
+    resumeSongRow_ = -1;
   }
 
   if (forceSongMode == false) {
@@ -405,6 +413,8 @@ void Player::stopSequencerLocked(bool preserveMidiAudition) {
     midiNoteTracker_.clear();
   }
   isRunning_ = false;
+  midiPaused_ = false;
+  resumeSongRow_ = -1;
   SetChanged();
   PlayerEvent pe(PET_STOP);
   NotifyObservers(&pe);
@@ -437,6 +447,8 @@ void Player::stopLocked(PlayerStopMode stopMode) {
   midiInputNoteState_.Clear();
   midiNoteTracker_.clear();
   isRunning_ = false;
+  midiPaused_ = false;
+  resumeSongRow_ = -1;
   SetChanged();
   PlayerEvent pe(PET_STOP);
   NotifyObservers(&pe);
@@ -2217,6 +2229,27 @@ void Player::ControlSurfaceStop() {
   stopSequencerLocked(true);
   mixer_.Unlock();
 }
+
+void Player::ToggleMidiPause() {
+  if (viewData_ == nullptr) {
+    return;
+  }
+
+  if (isRunning_) {
+    // Pause: capture the current song row, then stop cleanly so the voices
+    // ring out. Freezing the sequencer instead would strand sustained notes
+    // with no note-off, because command processing is what releases them.
+    const int row = viewData_->songPlayPos_[0];
+    Stop();
+    resumeSongRow_ = row;
+    midiPaused_ = true;
+  } else if (midiPaused_) {
+    // Resume: restart at the captured row. Start consumes resumeSongRow_.
+    Start(PM_SONG, false, MSM_AUDIO);
+  }
+}
+
+bool Player::IsMidiPaused() const { return midiPaused_; }
 
 void Player::ControlSurfaceTransportToggle() {
   if ((viewData_ == nullptr) || (GetSequencerMode() != SM_LIVE)) {

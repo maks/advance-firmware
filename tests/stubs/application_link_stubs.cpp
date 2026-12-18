@@ -35,6 +35,7 @@ int gPlayerPlayNoteCallCount = 0;
 int gPlayerStopNoteCallCount = 0;
 int gPlayerReleaseMidiInputSourceCallCount = 0;
 int gPlayerApplyMidiChannelCcCallCount = 0;
+int gPlayerToggleMidiPauseCallCount = 0;
 int gPlayerLastMidiChannel = -1;
 int gPlayerLastMidiInstrument = -1;
 int gPlayerLastMidiNote = -1;
@@ -47,6 +48,7 @@ const I_Instrument *playerInstrumentInUse = nullptr;
 int selectedMidiInputChannel = -1;
 int selectedMidiInputProgram = -1;
 bool gPlayerRunning = false;
+bool gPlayerMidiPaused = false;
 } // namespace
 
 void ClearQueuedMidiMessagesForTest() { gQueuedMidiMessageCount = 0; }
@@ -64,6 +66,7 @@ void ResetPlayerMidiInputTestState() {
   gPlayerStopNoteCallCount = 0;
   gPlayerReleaseMidiInputSourceCallCount = 0;
   gPlayerApplyMidiChannelCcCallCount = 0;
+  gPlayerToggleMidiPauseCallCount = 0;
   gPlayerLastMidiChannel = -1;
   gPlayerLastMidiInstrument = -1;
   gPlayerLastMidiNote = -1;
@@ -75,6 +78,7 @@ void ResetPlayerMidiInputTestState() {
   }
   playerInstrumentInUse = nullptr;
   gPlayerRunning = false;
+  gPlayerMidiPaused = false;
 }
 
 void SetPlayerInstrumentInUseForTest(const I_Instrument *instrument) {
@@ -85,6 +89,8 @@ void SetMidiInputProgramForTest(int midiChannel, int program) {
   selectedMidiInputChannel = midiChannel;
   selectedMidiInputProgram = program;
 }
+
+void SetPlayerMidiPausedForTest(bool paused) { gPlayerMidiPaused = paused; }
 
 int GetPlayerSongStartButtonCallCount() {
   return gPlayerSongStartButtonCallCount;
@@ -98,6 +104,10 @@ int GetPlayerStopNoteCallCount() { return gPlayerStopNoteCallCount; }
 
 int GetPlayerReleaseMidiInputSourceCallCount() {
   return gPlayerReleaseMidiInputSourceCallCount;
+}
+
+int GetPlayerToggleMidiPauseCallCount() {
+  return gPlayerToggleMidiPauseCallCount;
 }
 
 int GetPlayerLastMidiChannel() { return gPlayerLastMidiChannel; }
@@ -220,6 +230,10 @@ void Player::OnSongStartButton(unsigned int from, unsigned int to,
 }
 
 bool Player::IsRunning() { return gPlayerRunning; }
+
+void Player::ToggleMidiPause() { gPlayerToggleMidiPauseCallCount++; }
+
+bool Player::IsMidiPaused() const { return gPlayerMidiPaused; }
 
 bool Player::IsInstrumentInUse(const I_Instrument *instrument) {
   return instrument != nullptr && instrument == playerInstrumentInUse;

@@ -49,6 +49,7 @@ picoTracker currently supports the following MIDI message types:
 - **Control Change**: CC 7 controls the matching mixer channel level, CC 80 toggles the mute of the matching mixer channel, and the voice parameter CCs are listed in the [MIDI CC Reference](appendix-midi-cc.html).
 - **Start**: Starts playback when receiving a MIDI Start message.
 - **Stop**: Stops playback when receiving a MIDI Stop message.
+- **Continue**: Toggles pause/resume. When playback is stopped it starts playback. While playing it pauses: the sequencer stops, the sounding notes ring out, and the current step is remembered. Pressing Continue again restarts playback from that step.
 
 The following message types are recognized but **not** implemented yet:
 
@@ -56,7 +57,6 @@ The following message types are recognized but **not** implemented yet:
 - **Aftertouch** (Polyphonic Pressure)
 - **Channel Aftertouch** (Channel Pressure)
 - **Pitch Bend**
-- **Continue**
 
 ### MIDI Configuration
 

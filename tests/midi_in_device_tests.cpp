@@ -22,6 +22,8 @@ int GetPlayerLastMidiInstrument();
 int GetPlayerLastMidiNote();
 int GetPlayerLastMidiInputSource();
 int GetPlayerApplyMidiChannelCcCallCount();
+int GetPlayerToggleMidiPauseCallCount();
+void SetPlayerMidiPausedForTest(bool paused);
 int GetPlayerLastMidiCc();
 int GetPlayerLastMidiCcValue();
 
@@ -123,6 +125,52 @@ TEST_CASE("MidiInDevice handles transport without an observer") {
   MidiMessage stop(MidiMessage::MIDI_STOP);
   device.EmitMessage(stop);
   CHECK(GetPlayerStopCallCount() == 1);
+}
+
+TEST_CASE("MidiInDevice continue toggles pause while the player runs") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device;
+  REQUIRE(device.Start());
+
+  // Start playback first so the player is running.
+  MidiMessage start(MidiMessage::MIDI_START);
+  device.EmitMessage(start);
+  CHECK(GetPlayerSongStartButtonCallCount() == 1);
+
+  // Continue while running toggles pause instead of starting again.
+  MidiMessage cont(MidiMessage::MIDI_CONTINUE);
+  device.EmitMessage(cont);
+  CHECK(GetPlayerToggleMidiPauseCallCount() == 1);
+  CHECK(GetPlayerSongStartButtonCallCount() == 1);
+}
+
+TEST_CASE("MidiInDevice continue starts playback while stopped") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device;
+  REQUIRE(device.Start());
+
+  // The player is stopped, so Continue starts playback rather than toggling.
+  MidiMessage cont(MidiMessage::MIDI_CONTINUE);
+  device.EmitMessage(cont);
+  CHECK(GetPlayerSongStartButtonCallCount() == 1);
+  CHECK(GetPlayerToggleMidiPauseCallCount() == 0);
+}
+
+TEST_CASE("MidiInDevice continue resumes while a pause is held") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device;
+  REQUIRE(device.Start());
+
+  // Simulate a held pause: the player is stopped but a pause is remembered.
+  SetPlayerMidiPausedForTest(true);
+
+  MidiMessage cont(MidiMessage::MIDI_CONTINUE);
+  device.EmitMessage(cont);
+  CHECK(GetPlayerToggleMidiPauseCallCount() == 1);
+  CHECK(GetPlayerSongStartButtonCallCount() == 0);
 }
 
 TEST_CASE("MidiInDevice does not play notes while stopped") {

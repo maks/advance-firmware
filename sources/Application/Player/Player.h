@@ -135,6 +135,12 @@ public:
   bool IsPlaying();
 
   bool IsRunning();
+  // MIDI Continue-driven pause. ToggleMidiPause requests a pause while the
+  // sequencer runs (it takes effect at the next step boundary, so the current
+  // step completes and notes ring out) or resumes a paused sequencer from the
+  // frozen position. A second call while a pause is pending cancels it.
+  void ToggleMidiPause();
+  bool IsMidiPaused() const;
   bool IsAuditioning() const;
   bool IsMidiInputPlaying() const;
   bool IsMidiInputChannelPlaying(uint8_t channel) const;
@@ -290,6 +296,8 @@ private:
   SequencerMode sequencerMode_;
   PlayMode mode_;
   bool isRunning_;
+  bool midiPaused_;   // a MIDI pause is held; resume will restart this row
+  int resumeSongRow_; // song row to restart on resume (-1 = none)
   bool stopAtEnd_;
   DirectNoteChannelState directNoteAuditionState_;
   DirectNoteChannelState midiInputNoteState_;
