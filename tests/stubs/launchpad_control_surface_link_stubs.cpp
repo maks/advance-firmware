@@ -37,6 +37,7 @@ int gSmcLastVoiceDeltaEncoder = -1;
 int gSmcLastVoiceDeltaValue = 0;
 bool gSmcChannelMutes[kTestChannelCount] = {false};
 bool gSmcIsPlaying = false;
+int gPlayerToggleMidiPauseCallCount = 0;
 // Records the most recent raw SMC LED send for test assertions.
 int gSmcLedSendCount = 0;
 uint8_t gSmcLastLedStatus = 0;
@@ -63,6 +64,7 @@ void ResetSmcPlayerTestState() {
   gSmcLastLedStatus = 0;
   gSmcLastLedNote = 0;
   gSmcLastLedVelocity = 0;
+  gPlayerToggleMidiPauseCallCount = 0;
 }
 
 void SetSmcTestChannelVolume(int channel, int volume) {
@@ -269,6 +271,10 @@ void Player::ApplyMidiVoiceCC(MidiInputSource, uint8_t, uint8_t, uint8_t,
                               uint8_t) {}
 
 void Player::ApplyMidiChannelCC(MidiInputSource, uint8_t, uint8_t, uint8_t) {}
+
+void Player::ToggleMidiPause() { gPlayerToggleMidiPauseCallCount++; }
+
+bool Player::IsMidiPaused() const { return false; }
 
 void Player::ResetMidiPickups(MidiInputSource, uint8_t) {}
 
