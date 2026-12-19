@@ -141,10 +141,32 @@ TEST_CASE("System real-time and system common pass; SysEx and cables drain") {
   uint8_t data1 = 0;
   uint8_t data2 = 0;
 
-  // System real-time (CIN 0xD, 2-byte payload).
-  const uint8_t clock[4] = {PacketHeader(0xD, 0), 0xF8, 0};
+  // System real-time rides CIN 0xF single-byte packets (USB-MIDI 1.0
+  // Table 4-2: "Real-time message F8 on cable 3 (CN=0x3; CIN=0xF)").
+  const uint8_t clock[4] = {PacketHeader(0xF, 0), 0xF8, 0, 0};
   REQUIRE(UsbHostMidiIdentity::DecodePacket(clock, status, data1, data2));
   CHECK(status == 0xF8);
+
+  // Transport Start/Continue/Stop as sent by the feldd SP-1 firmware.
+  const uint8_t start[4] = {PacketHeader(0xF, 0), 0xFA, 0, 0};
+  REQUIRE(UsbHostMidiIdentity::DecodePacket(start, status, data1, data2));
+  CHECK(status == 0xFA);
+  const uint8_t cont[4] = {PacketHeader(0xF, 0), 0xFB, 0, 0};
+  REQUIRE(UsbHostMidiIdentity::DecodePacket(cont, status, data1, data2));
+  CHECK(status == 0xFB);
+  const uint8_t stop[4] = {PacketHeader(0xF, 0), 0xFC, 0, 0};
+  REQUIRE(UsbHostMidiIdentity::DecodePacket(stop, status, data1, data2));
+  CHECK(status == 0xFC);
+
+  // CIN 0xD is channel pressure only; real-time mislabelled as 0xD is
+  // rejected so the CIN/status agreement stays strict.
+  const uint8_t pressure[4] = {PacketHeader(0xD, 0), 0xD3, 0x40, 0};
+  REQUIRE(UsbHostMidiIdentity::DecodePacket(pressure, status, data1, data2));
+  CHECK(status == 0xD3);
+  CHECK(data1 == 0x40);
+  const uint8_t mislabelled[4] = {PacketHeader(0xD, 0), 0xF8, 0, 0};
+  CHECK_FALSE(
+      UsbHostMidiIdentity::DecodePacket(mislabelled, status, data1, data2));
 
   // System common (CIN 0xE).
   const uint8_t spp[4] = {PacketHeader(0xE, 0), 0xF2, 0x00, 0x01};
