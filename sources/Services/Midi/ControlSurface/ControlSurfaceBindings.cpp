@@ -26,9 +26,7 @@ constexpr uint8_t kSmcMixerRxCable = 0;
 // button LED messages.
 constexpr uint8_t kSmcMixerTxCable = 1;
 
-// USB-MIDI 1.0 cable event messages carry the cable number in the first
-// payload byte; system real-time messages use the 0xF8..0xFF range.
-constexpr uint8_t kCableEventMaxFirstByte = 0x0F;
+// System real-time messages use the 0xF8..0xFF status range.
 constexpr uint8_t kSystemRealTimeMinStatus = 0xF8;
 } // namespace
 
@@ -92,22 +90,15 @@ bool DecodePacket(const uint8_t packet[4], uint8_t &status, uint8_t &data1,
     return true;
   }
 
-  case 0xD: { // Channel pressure, cable events, or system real-time.
+  case 0xD: { // Channel pressure: [status, pressure]
+    // USB-MIDI 1.0 Table 4-1: CIN 0xD carries two-byte channel pressure
+    // only. Real-time messages belong to CIN 0xF; anything else here is
+    // rejected so the CIN/status agreement stays strict.
     const uint8_t first = packet[1];
-    if (first >= kSystemRealTimeMinStatus) {
-      // System real-time messages carry no data bytes.
-      status = first;
-      return true;
-    }
     if ((first >= 0xD0) && (first <= 0xDF)) {
-      // Channel pressure: [status, pressure]
       status = first;
       data1 = packet[2];
       return true;
-    }
-    if (first <= kCableEventMaxFirstByte) {
-      // Cable event command; ordinary input has no consumer.
-      return false;
     }
     return false;
   }
