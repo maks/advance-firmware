@@ -123,7 +123,7 @@ public:
 private:
   bool IsBindingValid(const ControlSurfacePortBinding &binding) const;
   // Mounted slots sorted by mount order, terminated by kInvalidSlot.
-  etl::array<uint8_t, kUsbHostMidiSlotCount> OrderedMountedSlots() const;
+  etl::array<uint8_t, kUsbHostMidiSlotCount + 1> OrderedMountedSlots() const;
   uint8_t FirstMountedSlotByOrder(UsbHostControlSurfaceType wantedType,
                                   bool excludeSurfaces,
                                   uint32_t &mountOrder) const;

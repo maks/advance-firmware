@@ -221,9 +221,11 @@ bool ControlSurfaceBindings::IsBindingValid(
   return record.mounted && (record.mountGeneration == binding.mountGeneration);
 }
 
-etl::array<uint8_t, kUsbHostMidiSlotCount>
+etl::array<uint8_t, kUsbHostMidiSlotCount + 1>
 ControlSurfaceBindings::OrderedMountedSlots() const {
-  etl::array<uint8_t, kUsbHostMidiSlotCount> slots{};
+  // One element beyond the slot count so the terminator below always fits,
+  // even when every slot is mounted.
+  etl::array<uint8_t, kUsbHostMidiSlotCount + 1> slots{};
   uint8_t count = 0;
   for (uint8_t slot = 0; slot < kUsbHostMidiSlotCount; slot++) {
     if (ports_[slot].mounted) {
