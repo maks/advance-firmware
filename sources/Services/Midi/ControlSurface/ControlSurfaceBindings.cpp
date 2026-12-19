@@ -266,6 +266,7 @@ uint8_t ControlSurfaceBindings::FirstMountedSlotByOrder(
 
 bool ControlSurfaceBindings::Reconcile(bool surfacesEnabled) {
   bool changed = false;
+  surfacesEnabled_ = surfacesEnabled;
 
   if (!IsBindingValid(gridBinding_)) {
     if (gridBinding_.bound) {
@@ -404,12 +405,12 @@ bool ControlSurfaceBindings::ResolveTxTarget(bool channelMessage, uint8_t &slot,
   }
 
   uint32_t order = 0;
-  // Ordinary TX: earliest-mounted non-SMC interface. Recognized-but-unbound
-  // controllers wait for a binding when surfaces are enabled; this table
-  // cannot know the setting, so surface-typed ports are skipped here and the
-  // caller falls back through the grid path when a binding exists.
-  const uint8_t candidate =
-      FirstMountedSlotByOrder(USB_HOST_CONTROL_SURFACE_NONE, true, order);
+  // Ordinary TX: earliest-mounted interface, excluding recognized
+  // controllers while surfaces are enabled (they wait for a binding or
+  // serve feedback through the grid path above). With surfaces off they
+  // are eligible, mirroring the ordinary RX owner selection.
+  const uint8_t candidate = FirstMountedSlotByOrder(
+      USB_HOST_CONTROL_SURFACE_NONE, surfacesEnabled_, order);
   if (candidate == kInvalidSlot) {
     return false;
   }

@@ -315,6 +315,23 @@ TEST_CASE("Auto Off removes surface bindings and admits controllers") {
         UsbHostMidiRouteTarget::OrdinaryIn);
 }
 
+TEST_CASE("Auto Off admits controllers for ordinary TX") {
+  ControlSurfaceBindings bindings;
+  bindings.OnPortMounted(0, 3, kSmcVid, kSmcPid, 2, 2);
+
+  // With surfaces enabled the SMC is input-only: no ordinary TX target.
+  REQUIRE(bindings.Reconcile(true));
+  uint8_t slot = 0;
+  uint32_t generation = 0;
+  uint8_t cable = 0;
+  CHECK_FALSE(bindings.ResolveTxTarget(true, slot, generation, cable));
+
+  // With surfaces off the controller is an eligible ordinary TX target.
+  CHECK(bindings.Reconcile(false));
+  REQUIRE(bindings.ResolveTxTarget(true, slot, generation, cable));
+  CHECK(slot == 0);
+}
+
 TEST_CASE("TX cable nibbles follow surface and message type") {
   {
     // LP Mini: channel messages use cable 1, SysEx/system use cable 0.
