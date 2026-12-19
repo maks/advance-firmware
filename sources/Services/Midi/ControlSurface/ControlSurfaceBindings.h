@@ -136,4 +136,7 @@ private:
   ControlSurfacePortBinding smcBinding_;
   uint8_t ordinaryRxSlot_ = kInvalidSlot;
   uint32_t nextMountOrder_ = 1;
+  // Last value passed to Reconcile: with surfaces off, recognized
+  // controllers are eligible for ordinary RX and TX like any interface.
+  bool surfacesEnabled_ = true;
 };
