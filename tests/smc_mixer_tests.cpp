@@ -479,6 +479,31 @@ TEST_CASE("External level change restarts pickup against the new target") {
   CHECK(surface.IsFaderAcquired(0));
 }
 
+TEST_CASE("External level change while pickup is pending restarts on it") {
+  ResetSmcPlayerTestState();
+  SetSmcTestChannelVolume(0, 200);
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  // A far report leaves pickup pending against the original level.
+  MidiMessage below = PitchBend(0, 0);
+  surface.OnMidiMessage(below);
+  CHECK_FALSE(surface.IsFaderAcquired(0));
+
+  // An external change happens while pickup is still pending.
+  SetSmcTestChannelVolume(0, 32);
+
+  // A report near the new level (and far from the stale one) must acquire
+  // against the new target; the stale target would ignore it.
+  MidiMessage nearNew =
+      PitchBend(0, SmcMixerSurface::ProjectVolumeToFaderRaw(32) + 50);
+  surface.OnMidiMessage(nearNew);
+  CHECK(surface.IsFaderAcquired(0));
+  CHECK(GetSmcVolumeApplyCount() == 1);
+}
+
 TEST_CASE("Faders use their own pickup state independent of other channels") {
   ResetSmcPlayerTestState();
   MidiService midiService;

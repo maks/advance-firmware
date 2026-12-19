@@ -74,6 +74,10 @@ private:
     int32_t previousRaw_ = 0;
     int32_t targetRaw_ = 0;
     int32_t lastAppliedVolume_ = -1;
+    // Mixer volume the current targetRaw_ was derived from. While pickup
+    // is pending the fader never changes the mixer, so this is the
+    // baseline an external level change is detected against.
+    int32_t targetVolume_ = 0;
   };
 
   void HandleFader(int fader, int32_t raw);

@@ -270,10 +270,14 @@ void SmcMixerSurface::HandleFader(int fader, int32_t raw) {
       player_->GetControlSurfaceChannelVolume(static_cast<uint8_t>(fader));
 
   // A level change from elsewhere restarts pickup against the new target.
-  // Detection is against the last applied mixer value so fader quantization
-  // cannot cause a false reset.
-  if (!state.seen_ ||
-      (state.hasApplied_ && (currentVolume != state.lastAppliedVolume_))) {
+  // Once the fader has applied a volume, detection is against the last
+  // applied mixer value so fader quantization cannot cause a false reset;
+  // while pickup is pending the fader never changes the mixer, so any
+  // difference from the volume the current target was derived from is an
+  // external change.
+  const int32_t baselineVolume =
+      state.hasApplied_ ? state.lastAppliedVolume_ : state.targetVolume_;
+  if (!state.seen_ || (currentVolume != baselineVolume)) {
 #if ENABLE_USB_MIDI_DEBUG
     // Temporary debug: log fader activity so the on-device message flow and
     // pickup decisions are observable over the debug UART.
@@ -285,6 +289,7 @@ void SmcMixerSurface::HandleFader(int fader, int32_t raw) {
     state.acquired_ = false;
     state.hasApplied_ = false;
     state.previousRaw_ = raw;
+    state.targetVolume_ = currentVolume;
     state.targetRaw_ = ProjectVolumeToFaderRaw(currentVolume);
   }
 
