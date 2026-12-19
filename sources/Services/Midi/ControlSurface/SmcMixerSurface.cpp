@@ -145,6 +145,10 @@ void SmcMixerSurface::HandleMutePress(int channel) {
     return;
   }
   player_->SetChannelMute(channel, !player_->IsChannelMuted(channel));
+  // A manual mute toggle takes ownership of the channel's mute state: when
+  // the solo ends, only mutes the solo itself applied are released, so a
+  // channel the user touched keeps its manual state (as documented).
+  soloMuted_[channel] = false;
   RefreshMuteSoloLeds();
 }
 
