@@ -543,21 +543,23 @@ void MidiService::onOrdinaryRxOwnerChanged() {
     // Release USB-owned notes and reset pickups held by the old owner.
     player->ReleaseMidiInputSource(MidiInputSource::Usb);
   }
-  for (MidiInDevice *device : inList_) {
-    if ((device != nullptr) &&
-        (device->GetInputSource() == MidiInputSource::Usb)) {
-      device->ResetParser();
-    }
-  }
   // Reload Program Change defaults for the USB input before it accepts
-  // messages from the new owner.
-  if ((player != nullptr) && (player->GetProject() != nullptr)) {
-    const Project &project = *player->GetProject();
-    for (int midiChannel = 0; midiChannel < MIDI_INPUT_CHANNEL_COUNT;
-         midiChannel++) {
-      SetInputProgramForChannel(
-          midiChannel,
-          project.song_.GetMidiDefaultInstrumentIndex(midiChannel));
+  // messages from the new owner. Scoped to USB devices so a DIN controller
+  // keeps its manual program selections across USB hotplug.
+  const Project *project = (player != nullptr) ? player->GetProject() : nullptr;
+  for (MidiInDevice *device : inList_) {
+    if ((device == nullptr) ||
+        (device->GetInputSource() != MidiInputSource::Usb)) {
+      continue;
+    }
+    device->ResetParser();
+    if (project != nullptr) {
+      for (int midiChannel = 0; midiChannel < MIDI_INPUT_CHANNEL_COUNT;
+           midiChannel++) {
+        device->SetProgramForChannel(
+            midiChannel,
+            project->song_.GetMidiDefaultInstrumentIndex(midiChannel));
+      }
     }
   }
 }
