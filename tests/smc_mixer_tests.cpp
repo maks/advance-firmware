@@ -683,6 +683,35 @@ TEST_CASE("Solo mutes the other channels and restores them on release") {
   }
 }
 
+TEST_CASE("Manual mute during solo survives the solo release") {
+  ResetSmcPlayerTestState();
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+
+  // Solo channel 0 (note 8) mutes channels 1-7.
+  MidiMessage soloPress = NoteOn(8, 127);
+  surface.OnMidiMessage(soloPress);
+  REQUIRE(GetSmcTestChannelMute(1));
+
+  // Manually unmute channel 1, then re-mute it: the manual state must win.
+  MidiMessage mutePress = NoteOn(17, 127); // channel 1
+  surface.OnMidiMessage(mutePress);
+  CHECK_FALSE(GetSmcTestChannelMute(1));
+  surface.OnMidiMessage(mutePress);
+  CHECK(GetSmcTestChannelMute(1));
+
+  // Release the solo: channel 1 keeps its manual mute; the rest restore.
+  MidiMessage soloRelease = NoteOff(8);
+  surface.OnMidiMessage(soloRelease);
+  surface.OnMidiMessage(soloPress);
+  CHECK(GetSmcTestChannelMute(1));
+  for (int channel = 2; channel < 8; channel++) {
+    CHECK_FALSE(GetSmcTestChannelMute(channel));
+  }
+}
+
 TEST_CASE("Solo preserves a manual mute and reset releases solo mutes") {
   ResetSmcPlayerTestState();
   SetSmcTestChannelMute(2, true); // User-muted before any solo.
