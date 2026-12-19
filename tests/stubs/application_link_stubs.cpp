@@ -253,6 +253,30 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
   gPlayerLastMidiInputSource = static_cast<int>(inputSource);
 }
 
+int Player::GetControlSurfaceChannelVolume(uint8_t) const { return 0; }
+
+void Player::ApplyControlSurfaceChannelVolume(uint8_t, int) {}
+
+void Player::ApplyControlSurfaceVoiceDelta(uint8_t, uint8_t, int) {}
+
+void Player::SetChannelMute(int, bool) {}
+
+bool Player::IsChannelMuted(int) { return false; }
+
+bool Player::IsPlaying() { return false; }
+
+PlayerEventType PlayerEvent::GetType() { return PET_STATE_CHANGE; }
+
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *, uint8_t) {
+  return true;
+}
+
+void Player::ControlSurfacePlay() {}
+
+void Player::ControlSurfaceStop() {}
+
+void Player::ControlSurfaceTransportToggle() {}
+
 void Player::OnMidiInputAssignmentChanged(uint8_t songChannel) {
   (void)songChannel;
 }

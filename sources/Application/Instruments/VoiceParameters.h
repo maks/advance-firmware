@@ -57,6 +57,10 @@ public:
   void Reset();
   void ApplyMidiCC(uint8_t cc, uint8_t value, MidiVoicePickup *pickup = nullptr,
                    uint8_t instrument = 0);
+  // Relative edit for control-surface encoders: one native parameter unit per
+  // step, clamped with the same limits as the absolute CC mapping and applied
+  // through the same variable update path.
+  void ApplyMidiRelativeDelta(FourCC field, int delta);
   LFOSettings *GetLFOSettings() { return &lfoSettings_; }
   const LFOSettings *GetLFOSettings() const { return &lfoSettings_; }
 

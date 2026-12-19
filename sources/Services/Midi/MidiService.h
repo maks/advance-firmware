@@ -15,9 +15,11 @@
 #define _MIDI_SERVICE_H_
 
 #include "ControlSurface/ApcMiniMk2Surface.h"
+#include "ControlSurface/ControlSurfaceBindings.h"
 #include "ControlSurface/ControlSurfaceTypes.h"
 #include "ControlSurface/IControlSurface.h"
 #include "ControlSurface/LaunchpadMiniMk3Surface.h"
+#include "ControlSurface/SmcMixerSurface.h"
 #include "Externals/etl/include/etl/vector.h"
 #include "Foundation/Observable.h"
 #include "Foundation/T_Factory.h"
@@ -25,11 +27,26 @@
 #include "MidiInDevice.h"
 #include "MidiOutDevice.h"
 #include "System/Timer/Timer.h"
+#include "UsbMidiDebugConfig.h"
 #include <string>
 
 #define MIDI_MAX_BUFFERS 20
 
 class Project;
+
+#if ENABLE_USB_MIDI_DEBUG
+// Temporary debug aid for control-surface integration testing: a snapshot of
+// the most recent USB host MIDI packet, recorded in the USB task and read by
+// the GUI task for on-screen display.
+struct UsbHostMidiDebugInfo {
+  uint32_t packetCount = 0; // Packets seen, including failed validation.
+  uint32_t dropCount = 0;   // Packets that failed packet validation.
+  uint8_t slot = 0xFF;      // Host MIDI interface slot of the last packet.
+  uint8_t cable = 0xFF;     // Cable nibble of the last packet.
+  uint8_t packet[4] = {};   // Raw USB-MIDI 1.0 packet bytes.
+  bool decoded = false;     // True when the last packet passed validation.
+};
+#endif
 
 class MidiService : public T_Factory<MidiService>, public I_Observer {
 
@@ -53,7 +70,9 @@ public:
   void SendRawImmediate(const uint8_t *data, uint8_t len);
   void SendControlSurfaceImmediate(MidiMessage &);
   void SendControlSurfaceRawImmediate(const uint8_t *data, uint8_t len);
-
+  //! Immediate send to the port bound to the SMC-Mixer surface (LED
+  //! feedback). Dropped when no valid SMC binding exists.
+  bool SendSmcMixerRawImmediate(const uint8_t *data, uint8_t len);
   //! Time chunk trigger
   void Trigger();
   void AdvancePlayQueue();
@@ -74,6 +93,36 @@ public:
   bool HasControlSurfaceSongWindow() const;
   uint32_t GetControlSurfaceSongWindowOffset() const;
   uint32_t GetControlSurfaceSongWindowRowCount() const;
+
+  //! USB host port lifecycle, reported by the adapter's TinyUSB callbacks.
+  void OnUsbHostMidiPortMounted(uint8_t slot, uint8_t interfaceNumber,
+                                uint16_t vendorId, uint16_t productId,
+                                uint8_t rxCableCount, uint8_t txCableCount);
+  void OnUsbHostMidiPortUmounted(uint8_t slot);
+  void OnUsbHostRoleChanged();
+  //! Routes one validated complete USB host MIDI message with its port
+  //! identity: bound surface first, then the ordinary RX owner.
+  void OnUsbHostMidiMessage(uint8_t slot, uint8_t cable, MidiMessage &message);
+#if ENABLE_USB_MIDI_DEBUG
+  //! Temporary debug: record the most recent raw USB host MIDI packet.
+  void OnUsbHostMidiDebugPacket(uint8_t slot, const uint8_t packet[4],
+                                bool decoded);
+  UsbHostMidiDebugInfo GetUsbHostMidiDebugInfo() const;
+#endif
+  //! Resolves the ordinary/control-surface TX destination for a message that
+  //! is about to be queued. Channel messages prefer a second cable where the
+  //! port exposes one.
+  bool ResolveUsbHostTxTarget(bool channelMessage, uint8_t &slot,
+                              uint32_t &mountGeneration, uint8_t &cable);
+  bool IsUsbHostTxTargetMounted(uint8_t slot, uint32_t mountGeneration);
+  //! Resolves the TX destination for SMC-Mixer feedback.
+  bool ResolveSmcUsbHostTxTarget(uint8_t &slot, uint32_t &mountGeneration,
+                                 uint8_t &cable) const {
+    return bindings_.ResolveSmcTxTarget(slot, mountGeneration, cable);
+  }
+  const ControlSurfaceBindings &GetControlSurfaceBindings() const {
+    return bindings_;
+  }
 
 protected:
   etl::vector<MidiInDevice *, 2> inList_;
@@ -96,8 +145,10 @@ private:
   void flushOutQueue();
   void updateActiveDevicesList(unsigned short config);
   void updateActiveInputDevicesList(unsigned short config);
-  void configureControlSurface(int surfaceSelection);
   void reconcileControlSurfaceSelection();
+  void applyControlSurfaceBindings(bool surfacesEnabled);
+  void onOrdinaryRxOwnerChanged();
+  void feedOrdinaryHostMessage(MidiMessage &message);
   bool isUsbOutReservedForControlSurface(const MidiOutDevice *dev) const;
   bool isMessageAllowedWhileUsbReservedForControlSurface(
       MidiOutDevice *dev, const MidiMessage &message) const;
@@ -114,8 +165,15 @@ private:
 
   bool started_;
   bool sendSync_;
-  UsbHostControlSurfaceType activeDetectedControlSurfaceType_;
-  IControlSurface *controlSurface_;
+  ControlSurfaceBindings bindings_;
+#if ENABLE_USB_MIDI_DEBUG
+  UsbHostMidiDebugInfo usbHostMidiDebug_;
+#endif
+  // True while the previous reconcile observed a different ordinary RX owner.
+  uint8_t lastOrdinaryRxSlot_;
+  IControlSurface *gridSurface_;
+  bool smcSurfaceBound_;
+  SmcMixerSurface smcMixerSurface_;
   ApcMiniMk2Surface apcMiniMk2Surface_;
   LaunchpadMiniMk3Surface launchpadMiniMk3Surface_;
 };

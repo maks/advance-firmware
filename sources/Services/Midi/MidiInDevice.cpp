@@ -133,6 +133,14 @@ void MidiInDevice::Trigger(){
     // No-op: events are handled immediately in onDriverMessage.
 };
 
+void MidiInDevice::ProcessHostMessage(MidiMessage &message) {
+  // Complete USB host messages enter at the message level, exactly like a
+  // fully parsed byte-stream message.
+  onDriverMessage(message);
+}
+
+void MidiInDevice::ResetParser() { resetParserState(); }
+
 void MidiInDevice::treatChannelEvent(MidiMessage &event) {
 
   int midiChannel = event.status_ & MIDI_CHANNEL_MASK;

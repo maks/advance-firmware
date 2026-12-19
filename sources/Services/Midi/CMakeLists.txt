@@ -8,8 +8,10 @@
 
 add_library(services_midi
   ControlSurface/ApcMiniMk2Surface.cpp
+  ControlSurface/ControlSurfaceBindings.cpp
   ControlSurface/ControlSurfaceDevice.cpp
   ControlSurface/LaunchpadMiniMk3Surface.cpp
+  ControlSurface/SmcMixerSurface.cpp
   MidiEvent.cpp
   MidiInDevice.cpp
   MidiOutDevice.cpp
