@@ -46,9 +46,10 @@ picoTracker currently supports the following MIDI message types:
 - **Note On**: Triggers instrument playback on a song channel assigned to the incoming MIDI channel.
 - **Note Off**: Releases the corresponding note that was previously triggered by a Note On message. The instrument's release setting controls how long the note fades or holds afterward.
 - **Program Change**: Selects the same-numbered instrument for subsequent notes on that MIDI channel.
-- **Control Change**: CC 7 controls the matching mixer channel level, and the voice parameter CCs are listed in the [MIDI CC Reference](appendix-midi-cc.html).
+- **Control Change**: CC 7 controls the matching mixer channel level, CC 80 toggles the mute of the matching mixer channel, and the voice parameter CCs are listed in the [MIDI CC Reference](appendix-midi-cc.html).
 - **Start**: Starts playback when receiving a MIDI Start message.
 - **Stop**: Stops playback when receiving a MIDI Stop message.
+- **Continue**: Toggles pause/resume. When playback is stopped it starts playback. While playing it pauses: the sequencer stops, the sounding notes ring out, and the current step is remembered. Pressing Continue again restarts playback from that step.
 
 The following message types are recognized but **not** implemented yet:
 
@@ -56,7 +57,6 @@ The following message types are recognized but **not** implemented yet:
 - **Aftertouch** (Polyphonic Pressure)
 - **Channel Aftertouch** (Channel Pressure)
 - **Pitch Bend**
-- **Continue**
 
 ### MIDI Configuration
 

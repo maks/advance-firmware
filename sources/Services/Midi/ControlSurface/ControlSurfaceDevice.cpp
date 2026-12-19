@@ -423,7 +423,9 @@ void ControlSurfaceDevice::HandleTransportPress() {
     return;
   }
 
-  (void)player_->ToggleLiveStartStop();
+  // Audition-safe transport toggle; the action keeps the existing Live-mode
+  // gating and never disturbs direct-note audition voices.
+  player_->ControlSurfaceTransportToggle();
   ledsDirty_ = true;
   RefreshLeds();
 }

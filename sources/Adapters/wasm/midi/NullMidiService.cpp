@@ -10,9 +10,5 @@
 #include "Services/Midi/ControlSurface/ControlSurfaceTypes.h"
 
 extern "C" {
-UsbHostControlSurfaceType usbHostControlSurfaceType(void) {
-  return USB_HOST_CONTROL_SURFACE_NONE;
-}
-
 bool usbHostModeActive(void) { return false; }
 }

@@ -109,6 +109,11 @@ uint32_t tuh_midi_read_available(uint8_t idx);
 // the host hardware is busy or there is nothing in queue to send.
 uint32_t tuh_midi_write_flush(uint8_t idx);
 
+// Limit the size of OUT transfers without changing the endpoint packet size.
+// Call at mount before queueing data. The limit is rounded down to whole
+// USB MIDI event packets.
+bool tuh_midi_set_tx_transfer_limit(uint8_t idx, uint16_t limit);
+
 //--------------------------------------------------------------------+
 // Packet API
 //--------------------------------------------------------------------+

@@ -77,6 +77,7 @@ add_executable(picoTracker_tests
   player_channel_wet_dry_tests.cpp
   voice_filter_graph_tests.cpp
   voice_envelope_graph_tests.cpp
+  voice_parameters_relative_tests.cpp
   voice_screen_utils_tests.cpp
   sample_slicer_tests.cpp
   row_fx_tests.cpp
@@ -158,6 +159,8 @@ add_executable(picoTracker_tests
   ../sources/Application/Player/VoiceADSR.cpp
   ../sources/Services/Midi/MidiInDevice.cpp
   ../sources/Services/Midi/MidiNoteTracker.cpp
+  ../sources/Services/Midi/ControlSurface/ControlSurfaceBindings.cpp
+  ../sources/Services/Midi/ControlSurface/SmcMixerSurface.cpp
   ../sources/Application/Views/VoiceFilterGraph.cpp
   ../sources/Application/Views/VoiceEnvelopeGraph.cpp
   ../sources/Foundation/Observable.cpp
@@ -203,8 +206,10 @@ add_executable(picoTracker_launchpad_tests
   stubs/launchpad_control_surface_link_stubs.cpp
   ../sources/Services/Midi/MidiInDevice.cpp
   ../sources/Services/Midi/MidiNoteTracker.cpp
+  ../sources/Services/Midi/ControlSurface/ControlSurfaceBindings.cpp
   ../sources/Services/Midi/ControlSurface/ControlSurfaceDevice.cpp
   ../sources/Services/Midi/ControlSurface/LaunchpadMiniMk3Surface.cpp
+  ../sources/Services/Midi/ControlSurface/SmcMixerSurface.cpp
   ../sources/Foundation/Observable.cpp
 )
 
@@ -221,6 +226,36 @@ target_include_directories(picoTracker_launchpad_tests PRIVATE
 )
 
 target_compile_definitions(picoTracker_launchpad_tests PRIVATE
+  HOST_TEST
+  HAVE_STDBOOL_H
+  PACKAGE="picoTrackerHostTests"
+  VERSION="test"
+)
+
+add_executable(picoTracker_smc_tests
+  test_main.cpp
+  smc_mixer_tests.cpp
+  stubs/launchpad_control_surface_link_stubs.cpp
+  ../sources/Services/Midi/ControlSurface/ControlSurfaceBindings.cpp
+  ../sources/Services/Midi/ControlSurface/ControlSurfaceDevice.cpp
+  ../sources/Services/Midi/ControlSurface/LaunchpadMiniMk3Surface.cpp
+  ../sources/Services/Midi/ControlSurface/SmcMixerSurface.cpp
+  ../sources/Foundation/Observable.cpp
+)
+
+target_include_directories(picoTracker_smc_tests PRIVATE
+  ${CMAKE_CURRENT_LIST_DIR}/stubs
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Externals
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Externals/SRC/include
+  ${CMAKE_CURRENT_LIST_DIR}/../sources
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Services/Midi
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Application/Model
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Application/Persistency
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Foundation
+  ${CMAKE_CURRENT_LIST_DIR}/../sources/Foundation/Variables
+)
+
+target_compile_definitions(picoTracker_smc_tests PRIVATE
   HOST_TEST
   HAVE_STDBOOL_H
   PACKAGE="picoTrackerHostTests"
@@ -312,6 +347,8 @@ add_executable(picoTracker_instr_import_e2e_tests
   ../sources/Application/Instruments/FM6Instrument.cpp
   ../sources/Application/Instruments/StarLoomInstrument.cpp
   ../sources/Application/Instruments/VoiceParameters.cpp
+  ../sources/Services/Midi/ControlSurface/ControlSurfaceBindings.cpp
+  ../sources/Services/Midi/ControlSurface/SmcMixerSurface.cpp
   ../sources/Application/Instruments/AdvanceFM6/FM6Dx7Patch.cpp
   ../sources/Application/Instruments/AdvanceFM6/FM6Voice.cpp
   ../sources/Application/Instruments/AdvanceSID/AdvanceSID.cpp

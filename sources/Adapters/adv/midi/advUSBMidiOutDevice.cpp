@@ -43,3 +43,8 @@ void advUSBMidiOutDevice::SendMessage(MidiMessage &msg) {
 void advUSBMidiOutDevice::SendRawBytes(const uint8_t *data, uint8_t len) {
   sendUSBMidiMessage(data, len);
 }
+
+bool advUSBMidiOutDevice::SendTargetedRawBytes(const uint8_t *data, uint8_t len,
+                                               UsbMidiOutTarget target) {
+  return sendUSBMidiMessageTargeted(data, len, target);
+}

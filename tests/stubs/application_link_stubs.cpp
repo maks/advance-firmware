@@ -34,14 +34,21 @@ int gPlayerStopCallCount = 0;
 int gPlayerPlayNoteCallCount = 0;
 int gPlayerStopNoteCallCount = 0;
 int gPlayerReleaseMidiInputSourceCallCount = 0;
+int gPlayerApplyMidiChannelCcCallCount = 0;
+int gPlayerToggleMidiPauseCallCount = 0;
 int gPlayerLastMidiChannel = -1;
 int gPlayerLastMidiInstrument = -1;
 int gPlayerLastMidiNote = -1;
 int gPlayerLastMidiInputSource = -1;
+int gPlayerLastMidiCc = -1;
+int gPlayerLastMidiCcValue = -1;
+// One entry per MIDI channel; stands in for the real mixer mute state.
+bool gPlayerChannelMuteState[16] = {};
 const I_Instrument *playerInstrumentInUse = nullptr;
 int selectedMidiInputChannel = -1;
 int selectedMidiInputProgram = -1;
 bool gPlayerRunning = false;
+bool gPlayerMidiPaused = false;
 } // namespace
 
 void ClearQueuedMidiMessagesForTest() { gQueuedMidiMessageCount = 0; }
@@ -58,12 +65,20 @@ void ResetPlayerMidiInputTestState() {
   gPlayerPlayNoteCallCount = 0;
   gPlayerStopNoteCallCount = 0;
   gPlayerReleaseMidiInputSourceCallCount = 0;
+  gPlayerApplyMidiChannelCcCallCount = 0;
+  gPlayerToggleMidiPauseCallCount = 0;
   gPlayerLastMidiChannel = -1;
   gPlayerLastMidiInstrument = -1;
   gPlayerLastMidiNote = -1;
   gPlayerLastMidiInputSource = -1;
+  gPlayerLastMidiCc = -1;
+  gPlayerLastMidiCcValue = -1;
+  for (bool &muted : gPlayerChannelMuteState) {
+    muted = false;
+  }
   playerInstrumentInUse = nullptr;
   gPlayerRunning = false;
+  gPlayerMidiPaused = false;
 }
 
 void SetPlayerInstrumentInUseForTest(const I_Instrument *instrument) {
@@ -74,6 +89,8 @@ void SetMidiInputProgramForTest(int midiChannel, int program) {
   selectedMidiInputChannel = midiChannel;
   selectedMidiInputProgram = program;
 }
+
+void SetPlayerMidiPausedForTest(bool paused) { gPlayerMidiPaused = paused; }
 
 int GetPlayerSongStartButtonCallCount() {
   return gPlayerSongStartButtonCallCount;
@@ -89,6 +106,10 @@ int GetPlayerReleaseMidiInputSourceCallCount() {
   return gPlayerReleaseMidiInputSourceCallCount;
 }
 
+int GetPlayerToggleMidiPauseCallCount() {
+  return gPlayerToggleMidiPauseCallCount;
+}
+
 int GetPlayerLastMidiChannel() { return gPlayerLastMidiChannel; }
 
 int GetPlayerLastMidiInstrument() { return gPlayerLastMidiInstrument; }
@@ -96,6 +117,19 @@ int GetPlayerLastMidiInstrument() { return gPlayerLastMidiInstrument; }
 int GetPlayerLastMidiNote() { return gPlayerLastMidiNote; }
 
 int GetPlayerLastMidiInputSource() { return gPlayerLastMidiInputSource; }
+
+int GetPlayerApplyMidiChannelCcCallCount() {
+  return gPlayerApplyMidiChannelCcCallCount;
+}
+
+int GetPlayerLastMidiCc() { return gPlayerLastMidiCc; }
+
+int GetPlayerLastMidiCcValue() { return gPlayerLastMidiCcValue; }
+
+bool GetPlayerChannelMuteState(int channel) {
+  return (channel >= 0 && channel < 16) ? gPlayerChannelMuteState[channel]
+                                        : false;
+}
 
 MidiService::MidiService() {}
 
@@ -197,6 +231,10 @@ void Player::OnSongStartButton(unsigned int from, unsigned int to,
 
 bool Player::IsRunning() { return gPlayerRunning; }
 
+void Player::ToggleMidiPause() { gPlayerToggleMidiPauseCallCount++; }
+
+bool Player::IsMidiPaused() const { return gPlayerMidiPaused; }
+
 bool Player::IsInstrumentInUse(const I_Instrument *instrument) {
   return instrument != nullptr && instrument == playerInstrumentInUse;
 }
@@ -236,7 +274,15 @@ void Player::PlayMidiNote(MidiInputSource inputSource, uint8_t midiChannel,
 void Player::ApplyMidiVoiceCC(MidiInputSource, uint8_t, uint8_t, uint8_t,
                               uint8_t) {}
 
-void Player::ApplyMidiChannelCC(MidiInputSource, uint8_t, uint8_t, uint8_t) {}
+void Player::ApplyMidiChannelCC(MidiInputSource inputSource,
+                                uint8_t midiChannel, uint8_t cc,
+                                uint8_t value) {
+  gPlayerApplyMidiChannelCcCallCount++;
+  gPlayerLastMidiChannel = midiChannel;
+  gPlayerLastMidiInputSource = static_cast<int>(inputSource);
+  gPlayerLastMidiCc = cc;
+  gPlayerLastMidiCcValue = value;
+}
 
 void Player::ResetMidiPickups(MidiInputSource, uint8_t) {}
 
@@ -252,6 +298,37 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
   gPlayerReleaseMidiInputSourceCallCount++;
   gPlayerLastMidiInputSource = static_cast<int>(inputSource);
 }
+
+int Player::GetControlSurfaceChannelVolume(uint8_t) const { return 0; }
+
+void Player::ApplyControlSurfaceChannelVolume(uint8_t, int) {}
+
+void Player::ApplyControlSurfaceVoiceDelta(uint8_t, uint8_t, int) {}
+
+void Player::SetChannelMute(int channel, bool mute) {
+  if (channel >= 0 && channel < 16) {
+    gPlayerChannelMuteState[channel] = mute;
+  }
+}
+
+bool Player::IsChannelMuted(int channel) {
+  return (channel >= 0 && channel < 16) ? gPlayerChannelMuteState[channel]
+                                        : false;
+}
+
+bool Player::IsPlaying() { return false; }
+
+PlayerEventType PlayerEvent::GetType() { return PET_STATE_CHANGE; }
+
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *, uint8_t) {
+  return true;
+}
+
+void Player::ControlSurfacePlay() {}
+
+void Player::ControlSurfaceStop() {}
+
+void Player::ControlSurfaceTransportToggle() {}
 
 void Player::OnMidiInputAssignmentChanged(uint8_t songChannel) {
   (void)songChannel;

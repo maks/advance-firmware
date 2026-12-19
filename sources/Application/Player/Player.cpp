@@ -24,6 +24,7 @@
 #include "Application/Views/BaseClasses/ViewEvent.h"
 #include "Application/Views/DslibraryExtractor.h"
 #include "PlayerMixer.h"
+#include "Services/Midi/MidiMessage.h"
 #include "Services/Midi/MidiService.h"
 #include "System/Console/n_assert.h"
 #include "System/Profiler/DWTProfiler.h"
@@ -132,6 +133,8 @@ Player::Player() : Observable(&observers_), mixer_() {
   ResetAllMidiPickups();
 
   isRunning_ = false;
+  midiPaused_ = false;
+  resumeSongRow_ = -1;
   viewData_ = 0;
 
   lastSongPos_ = 0;
@@ -213,6 +216,7 @@ void Player::Start(PlayMode mode, bool forceSongMode, MixerServiceMode msmMode,
   }
 
   mixer_.Lock();
+  midiPaused_ = false;
   directNoteAuditionState_.Clear();
   midiInputNoteState_.Clear();
   midiNoteTracker_.clear();
@@ -245,6 +249,11 @@ void Player::Start(PlayMode mode, bool forceSongMode, MixerServiceMode msmMode,
     playPos = selectionRender_.startSongRow;
   } else if (songLoopRange_.active) {
     playPos = songLoopRange_.startRow;
+  }
+  // A held MIDI pause resumes at the row captured when it was taken.
+  if (resumeSongRow_ >= 0) {
+    playPos = resumeSongRow_;
+    resumeSongRow_ = -1;
   }
 
   if (forceSongMode == false) {
@@ -368,28 +377,66 @@ void Player::Start(PlayMode mode, bool forceSongMode, MixerServiceMode msmMode,
   mixer_.Unlock();
 }
 
+// Stops the sequencer. With preserveMidiAudition set, direct-note and MIDI
+// input audition voices keep ringing and their bookkeeping and note ownership
+// are preserved; only the sequencer's own voices and channels are stopped.
+void Player::stopSequencerLocked(bool preserveMidiAudition) {
+  const int channelCount = SONG_CHANNEL_COUNT;
+  for (int i = 0; i < channelCount; i++) {
+    const bool auditionHosted =
+        preserveMidiAudition && (directNoteAuditionState_.IsChannelActive(i) ||
+                                 midiInputNoteState_.IsChannelActive(i));
+    if (auditionHosted) {
+      // Keep the audition voice alive while clearing the sequencer's channel
+      // state used by SongView to draw playback markers.
+      mixer_.StopChannelPlayback(i);
+      TablePlayback::GetTablePlayback(i).Stop();
+      TablePlayback::GetAutomationPlayback(i).Stop();
+      continue;
+    }
+    mixer_.ReleaseChannel(i);
+    TablePlayback &tpb = TablePlayback::GetTablePlayback(i);
+    TablePlayback &atp = TablePlayback::GetAutomationPlayback(i);
+    tpb.Stop();
+    atp.Stop();
+  }
+
+  MidiService::GetInstance()->OnPlayerStop();
+  mixer_.OnPlayerStop();
+
+  SyncMaster::GetInstance()->Stop();
+  songLoopRange_ = SongLoopRange();
+  ClearSelectionRender();
+  if (!preserveMidiAudition) {
+    directNoteAuditionState_.Clear();
+    midiInputNoteState_.Clear();
+    midiNoteTracker_.clear();
+  }
+  isRunning_ = false;
+  midiPaused_ = false;
+  resumeSongRow_ = -1;
+  SetChanged();
+  PlayerEvent pe(PET_STOP);
+  NotifyObservers(&pe);
+}
+
 void Player::stopLocked(PlayerStopMode stopMode) {
   // Leave the codec output enabled so voice releases and FX tails can finish.
 
-  if (stopMode == PSM_PANIC) {
-    mixer_.Panic();
-    const int channelCount = SONG_CHANNEL_COUNT;
-    for (int i = 0; i < channelCount; i++) {
-      TablePlayback &tpb = TablePlayback::GetTablePlayback(i);
-      TablePlayback &atp = TablePlayback::GetAutomationPlayback(i);
-      tpb.Stop();
-      atp.Stop();
-    }
-  } else {
-    const int channelCount = SONG_CHANNEL_COUNT;
-    for (int i = 0; i < channelCount; i++) {
-      mixer_.ReleaseChannel(i);
-      TablePlayback &tpb = TablePlayback::GetTablePlayback(i);
-      TablePlayback &atp = TablePlayback::GetAutomationPlayback(i);
-      tpb.Stop();
-      atp.Stop();
-    }
+  if (stopMode != PSM_PANIC) {
+    stopSequencerLocked(false);
+    return;
   }
+
+  mixer_.Panic();
+  const int channelCount = SONG_CHANNEL_COUNT;
+  for (int i = 0; i < channelCount; i++) {
+    TablePlayback &tpb = TablePlayback::GetTablePlayback(i);
+    TablePlayback &atp = TablePlayback::GetAutomationPlayback(i);
+    tpb.Stop();
+    atp.Stop();
+  }
+
   MidiService::GetInstance()->OnPlayerStop();
   mixer_.OnPlayerStop();
 
@@ -400,6 +447,8 @@ void Player::stopLocked(PlayerStopMode stopMode) {
   midiInputNoteState_.Clear();
   midiNoteTracker_.clear();
   isRunning_ = false;
+  midiPaused_ = false;
+  resumeSongRow_ = -1;
   SetChanged();
   PlayerEvent pe(PET_STOP);
   NotifyObservers(&pe);
@@ -2052,8 +2101,17 @@ void Player::ApplyMidiVoiceCC(MidiInputSource inputSource, uint8_t midiChannel,
 void Player::ApplyMidiChannelCC(MidiInputSource inputSource,
                                 uint8_t midiChannel, uint8_t cc,
                                 uint8_t value) {
-  if (!project_ || midiChannel >= SONG_CHANNEL_COUNT || cc != 7 ||
-      value > 127) {
+  if (!project_ || midiChannel >= SONG_CHANNEL_COUNT || value > 127) {
+    return;
+  }
+
+  if (cc == CC_CHANNEL_MUTE) {
+    // The CC value is ignored: every message toggles the channel mute.
+    SetChannelMute(midiChannel, !IsChannelMuted(midiChannel));
+    return;
+  }
+
+  if (cc != CC_VOLUME) {
     return;
   }
 
@@ -2127,6 +2185,163 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
   SetChanged();
   PlayerEvent pe(PET_NOTE_UPDATE);
   NotifyObservers(&pe);
+}
+
+void Player::ControlSurfacePlay() {
+  if ((project_ == nullptr) || (viewData_ == nullptr)) {
+    return;
+  }
+
+  // Ignore surface transport during offline resampling and file previews.
+  if (DslibraryExtractor::IsActive() || IsStreamingActive()) {
+    return;
+  }
+
+  // A no-op while Song, Live, Chain, or Phrase sequencing is running, and
+  // while phrase or direct-note audition is active. The user can press Play
+  // again after the audition finishes.
+  if (isRunning_ || IsAuditioning()) {
+    return;
+  }
+
+  const unsigned char songRow =
+      static_cast<unsigned char>(viewData_->songY_ + viewData_->songOffset_);
+  OnSongStartButton(0, SONG_CHANNEL_COUNT - 1, false, false, MSM_AUDIO, false,
+                    songRow);
+}
+
+void Player::ControlSurfaceStop() {
+  if (project_ == nullptr) {
+    return;
+  }
+
+  // Ignore surface transport during offline resampling and file previews.
+  if (DslibraryExtractor::IsActive() || IsStreamingActive()) {
+    return;
+  }
+
+  // A no-op when the sequencer is stopped or only an audition is active.
+  if (!isRunning_ || (mode_ == PM_AUDITION)) {
+    return;
+  }
+
+  mixer_.Lock();
+  stopSequencerLocked(true);
+  mixer_.Unlock();
+}
+
+void Player::ToggleMidiPause() {
+  if (viewData_ == nullptr) {
+    return;
+  }
+
+  if (isRunning_) {
+    // Pause: capture the current song row, then stop cleanly so the voices
+    // ring out. Freezing the sequencer instead would strand sustained notes
+    // with no note-off, because command processing is what releases them.
+    const int row = viewData_->songPlayPos_[0];
+    Stop();
+    resumeSongRow_ = row;
+    midiPaused_ = true;
+  } else if (midiPaused_) {
+    // Resume: restart at the captured row. Start consumes resumeSongRow_.
+    Start(PM_SONG, false, MSM_AUDIO);
+  }
+}
+
+bool Player::IsMidiPaused() const { return midiPaused_; }
+
+void Player::ControlSurfaceTransportToggle() {
+  if ((viewData_ == nullptr) || (GetSequencerMode() != SM_LIVE)) {
+    // Grid control surfaces keep their existing Live-mode gating.
+    return;
+  }
+
+  if (isRunning_) {
+    ControlSurfaceStop();
+  } else {
+    ControlSurfacePlay();
+  }
+}
+
+int Player::GetControlSurfaceChannelVolume(uint8_t songChannel) const {
+  if ((project_ == nullptr) || (songChannel >= SONG_CHANNEL_COUNT)) {
+    return 0;
+  }
+  return project_->GetChannelVolume(songChannel);
+}
+
+void Player::ApplyControlSurfaceChannelVolume(uint8_t songChannel, int volume) {
+  if ((project_ == nullptr) || (songChannel >= SONG_CHANNEL_COUNT)) {
+    return;
+  }
+  project_->SetChannelVolume(songChannel, volume);
+}
+
+void Player::ApplyControlSurfaceVoiceDelta(uint8_t songChannel,
+                                           uint8_t encoderIndex, int delta) {
+  // SMC encoder order: cutoff, resonance, amp, pan, filter attack, decay,
+  // sustain, release.
+  static constexpr FourCC kVoiceFields[] = {
+      FourCC::VoiceFilterCutoff,  FourCC::VoiceFilterResonance,
+      FourCC::VoiceAmp,           FourCC::VoicePan,
+      FourCC::VoiceFilterAttack,  FourCC::VoiceFilterDecay,
+      FourCC::VoiceFilterSustain, FourCC::VoiceFilterRelease};
+  static constexpr int kVoiceFieldCount =
+      static_cast<int>(sizeof(kVoiceFields) / sizeof(kVoiceFields[0]));
+
+  if ((project_ == nullptr) || (songChannel >= SONG_CHANNEL_COUNT) ||
+      (encoderIndex >= kVoiceFieldCount) || (delta == 0)) {
+    return;
+  }
+
+  InstrumentBank *bank = project_->GetInstrumentBank();
+  if (bank == nullptr) {
+    return;
+  }
+
+  int32_t instrumentIndex = -1;
+  if (isRunning_) {
+    // While sequencing, edit the instrument the mixer currently assigns to
+    // the selected song channel.
+    I_Instrument *playing = mixer_.GetInstrument(songChannel);
+    if (playing == nullptr) {
+      return;
+    }
+    for (int32_t index = 0; index < MAX_INSTRUMENT_COUNT; ++index) {
+      if (bank->GetInstrument(index) == playing) {
+        instrumentIndex = index;
+        break;
+      }
+    }
+    if (instrumentIndex < 0) {
+      return;
+    }
+  } else {
+    // While stopped, edit the current edited instrument so the encoders work
+    // before playback.
+    if (viewData_ == nullptr) {
+      return;
+    }
+    instrumentIndex = viewData_->currentInstrumentID_;
+  }
+
+  if ((instrumentIndex < 0) || (instrumentIndex >= MAX_INSTRUMENT_COUNT)) {
+    return;
+  }
+
+  I_Instrument *instrument = bank->GetInstrument(instrumentIndex);
+  if ((instrument == nullptr) || instrument->IsEmpty() ||
+      !InstrumentTypeUsesModernAudioVoice(instrument->GetType())) {
+    return;
+  }
+
+  VoiceParameters *voice = bank->GetVoiceParameters(instrumentIndex);
+  if (voice == nullptr) {
+    return;
+  }
+
+  voice->ApplyMidiRelativeDelta(kVoiceFields[encoderIndex], delta);
 }
 
 void Player::OnMidiInputAssignmentChanged(uint8_t songChannel) {

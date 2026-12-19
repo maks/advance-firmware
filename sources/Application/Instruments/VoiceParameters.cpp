@@ -130,6 +130,56 @@ void VoiceParameters::Reset() {
   }
 }
 
+void VoiceParameters::ApplyMidiRelativeDelta(FourCC field, int delta) {
+  if (delta == 0) {
+    return;
+  }
+
+  Variable *variable = FindVariable(field);
+  if (variable == nullptr) {
+    return;
+  }
+
+  // Limits shared with the absolute CC mapping. Fields outside this set are
+  // not encoder-editable from the control surface.
+  struct Range {
+    FourCC field;
+    int32_t min;
+    int32_t max;
+  };
+  const Range ranges[] = {
+      {FourCC::VoiceFilterCutoff, 0, 255},
+      {FourCC::VoiceFilterResonance, 0, 255},
+      {FourCC::VoiceAmp, 0, 255},
+      {FourCC::VoicePan, 0, 255},
+      {FourCC::VoiceFilterAttack, 0, 255},
+      {FourCC::VoiceFilterDecay, 0, 255},
+      {FourCC::VoiceFilterSustain, 0, 255},
+      {FourCC::VoiceFilterRelease, 0, 255},
+  };
+
+  bool found = false;
+  int32_t minimum = 0;
+  int32_t maximum = 255;
+  for (const Range &range : ranges) {
+    if (range.field == field) {
+      found = true;
+      minimum = range.min;
+      maximum = range.max;
+      break;
+    }
+  }
+  if (!found) {
+    return;
+  }
+
+  const int32_t current = variable->GetInt();
+  const int32_t next = std::clamp(current + delta, minimum, maximum);
+  if (next != current) {
+    variable->SetInt(next);
+  }
+}
+
 void VoiceParameters::ApplyMidiCC(uint8_t cc, uint8_t value,
                                   MidiVoicePickup *pickup, uint8_t instrument) {
   if (value > 127) {

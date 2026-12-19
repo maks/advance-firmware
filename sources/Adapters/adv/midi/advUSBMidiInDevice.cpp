@@ -16,30 +16,16 @@
 #include "System/Console/Trace.h"
 #include "tusb.h"
 
-namespace {
-advUSBMidiInDevice *g_hostRxTarget = nullptr;
-} // namespace
-
-extern "C" void advUSBMidiHostFeedRxBytes(const uint8_t *bytes,
-                                          uint16_t count) {
-  if ((g_hostRxTarget != nullptr) && (bytes != nullptr) && (count != 0u)) {
-    for (uint16_t i = 0; i < count; ++i) {
-      g_hostRxTarget->processMidiData(bytes[i]);
-    }
-  }
-}
+// Host USB MIDI input no longer feeds the shared byte parser: the adapter
+// validates each USB-MIDI packet and delivers complete messages through
+// MidiService::OnUsbHostMidiMessage. This device serves the USB device-mode
+// endpoint path below.
 
 advUSBMidiInDevice::advUSBMidiInDevice(const char *name) : MidiInDevice(name) {
-  g_hostRxTarget = this;
   Trace::Log("MIDI", "Created USB MIDI input device %s", name);
 }
 
-advUSBMidiInDevice::~advUSBMidiInDevice() {
-  if (g_hostRxTarget == this) {
-    g_hostRxTarget = nullptr;
-  }
-  Close();
-}
+advUSBMidiInDevice::~advUSBMidiInDevice() { Close(); }
 
 bool advUSBMidiInDevice::Init() {
   Trace::Log("MIDI", "Initialized USB MIDI input driver");
