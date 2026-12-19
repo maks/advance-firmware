@@ -612,9 +612,13 @@ void MidiService::RegisterActiveChannel(uint8_t channel) {
 
 bool MidiService::isUsbOutReservedForControlSurface(
     const MidiOutDevice *dev) const {
+  // Only a bound grid reserves the USB output: the TX router delivers every
+  // message to the grid port, so ordinary output is narrowed to system
+  // real-time passthrough here. The SMC-Mixer is input-only by routing -
+  // ResolveTxTarget never targets its port - so reserving on it would only
+  // silence ordinary devices on other USB MIDI ports.
   return (usbControlSurfaceOutDevice_ != nullptr) &&
-         (bindings_.GridBinding().bound || bindings_.SmcBinding().bound) &&
-         (dev == usbControlSurfaceOutDevice_);
+         bindings_.GridBinding().bound && (dev == usbControlSurfaceOutDevice_);
 }
 
 bool MidiService::isMessageAllowedWhileUsbReservedForControlSurface(
