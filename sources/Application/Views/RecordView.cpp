@@ -23,8 +23,6 @@
 
 #include "Services/Audio/AudioRecording.h"
 
-static constexpr uint32_t kMaxRecordDurationMs = 30000;
-
 // Initialize static member
 ViewType RecordView::sourceViewType_ = VT_SONG;
 
@@ -318,10 +316,6 @@ void RecordView::AnimationUpdate() {
     // Update recording duration
     uint32_t currentTime = System::GetInstance()->Millis();
     recordingDuration_ = (currentTime - recordingStartTime_);
-    if (recordingDuration_ >= kMaxRecordDurationMs) {
-      stopAndSwitchToEditor();
-      return;
-    }
     isDirty_ = true;
     if (!powerOffCountdownShowing) {
       DrawView();

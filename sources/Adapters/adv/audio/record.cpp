@@ -19,6 +19,7 @@
 #include "sai.h"
 #include "sd_diskio.h"
 #include "tlv320aic3204.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -26,18 +27,18 @@
 static FileHandle RecordFile;
 
 static constexpr uint32_t kRecordSampleRate = 44100;
-static constexpr uint32_t kRecordRamSeconds = 30;
-static constexpr uint32_t kRecordRamSamples =
-    kRecordSampleRate * kRecordRamSeconds * 2; // max uint16_t entries
-static constexpr uint32_t kRecordDumpChunkBytes = 4096;
+// Scratch space for one half of the DMA ring. Capture is streamed to the WAV
+// from the record task, so recording duration is limited by SD/WAV capacity,
+// not by a multi-megabyte RAM buffer.
+static constexpr uint32_t kRecordScratchSamples = RECORD_BUFFER_SIZE / 2;
 static constexpr uint32_t kStopRecordingTimeoutMs = 30000;
 // On ADV hardware, mic signal is present on the even interleaved lane.
 static constexpr uint8_t kMicInputLaneIndex = 0;
 
-__attribute__((section(".SDRAM1_NC"))) __attribute__((aligned(32)))
-uint16_t recordBuffer[RECORD_BUFFER_SIZE];
 __attribute__((section(".SDRAM1_NC")))
-__attribute__((aligned(32))) static uint16_t recordRamBuffer[kRecordRamSamples];
+__attribute__((aligned(32))) uint16_t recordBuffer[RECORD_BUFFER_SIZE];
+__attribute__((section(".SDRAM1_NC"))) __attribute__((
+    aligned(32))) static uint16_t recordScratch[kRecordScratchSamples];
 
 TaskHandle_t RecordHandle = NULL;
 
@@ -72,7 +73,9 @@ static uint32_t start = 0;
 static uint32_t totalSamplesWritten = 0;
 static uint32_t recordDuration_ = MAX_INT32;
 static RecordSource source_ = AllOff;
-static uint32_t recordRamSamples = 0;
+static uint64_t totalRecordBytes = 0;
+static bool recordingWriteFailed = false;
+static bool wavLimitReached = false;
 static FileSystemPath::PathString recordingFilename_;
 static uint16_t recordChannelCount = 2;
 
@@ -115,96 +118,69 @@ static bool DeleteRecordingFile(const char *filename) {
   return true;
 }
 
-static bool PersistRecordingToWav(const char *filename, const uint8_t *data,
-                                  uint32_t bytesToWrite, uint16_t channelCount,
-                                  uint32_t *outFramesWritten) {
-  if (outFramesWritten) {
-    *outFramesWritten = 0;
-  }
-  if (!filename || filename[0] == '\0') {
-    Trace::Error("RECORD: invalid recording filename");
-    return false;
-  }
-
-  FileSystemPath::PathString requestedPath(filename);
-  FileSystemPath::PathString recordingPath;
-  if (!resolveRecordingPath(requestedPath, recordingPath)) {
-    return false;
-  }
-
+static bool OpenRecordingWav() {
   auto fs = FileSystem::GetInstance();
-  if (!fs) {
-    Trace::Error("RECORD: filesystem unavailable while saving recording");
+  if (!fs || fs->exists(recordingFilename_.c_str())) {
+    Trace::Error("RECORD: recording path unavailable or already exists");
     return false;
   }
-
-  RecordFile = fs->Open(recordingPath.c_str(), "w");
-  if (!RecordFile) {
-    Trace::Error("RECORD: could not create file %s", recordingPath.c_str());
-    return false;
-  }
-
-  if (!WavHeaderWriter::WriteHeader(RecordFile.get(), kRecordSampleRate,
-                                    channelCount, 16)) {
-    Trace::Error("RECORD: failed to write WAV header");
+  RecordFile = fs->Open(recordingFilename_.c_str(), "w");
+  if (!RecordFile ||
+      !WavHeaderWriter::WriteHeader(RecordFile.get(), kRecordSampleRate,
+                                    recordChannelCount, 2)) {
+    Trace::Error("RECORD: could not initialize WAV %s",
+                 recordingFilename_.c_str());
     RecordFile.reset();
-    DeleteRecordingFile(filename);
+    DeleteRecordingFile(recordingFilename_.c_str());
     return false;
   }
-
-  uint32_t bytesWrittenTotal = 0;
-  writeInProgress = true;
-  while (bytesWrittenTotal < bytesToWrite) {
-    if (cancelRequested) {
-      Trace::Log("RECORD", "cancelled while saving, discarding %s",
-                 recordingPath.c_str());
-      writeInProgress = false;
-      RecordFile.reset();
-      DeleteRecordingFile(filename);
-      return false;
-    }
-    uint32_t chunk = bytesToWrite - bytesWrittenTotal;
-    if (chunk > kRecordDumpChunkBytes) {
-      chunk = kRecordDumpChunkBytes;
-    }
-    int bytesWritten = RecordFile->Write(data + bytesWrittenTotal, chunk, 1);
-    if (bytesWritten != (int)chunk) {
-      Trace::Error("RECORD: write failed at %lu/%lu bytes (file err=%d)",
-                   bytesWrittenTotal, bytesToWrite, RecordFile->Error());
-      writeInProgress = false;
-      RecordFile.reset();
-      DeleteRecordingFile(filename);
-      return false;
-    }
-    bytesWrittenTotal += chunk;
-    savingProgressPercent = (bytesWrittenTotal * 100U) / bytesToWrite;
-  }
-
-  if (!RecordFile->Sync()) {
-    Trace::Error("RECORD: sync failed while finalizing recording");
-    writeInProgress = false;
-    RecordFile.reset();
-    DeleteRecordingFile(filename);
-    return false;
-  }
-  writeInProgress = false;
-
-  uint32_t frameBytes = static_cast<uint32_t>(channelCount) * sizeof(uint16_t);
-  uint32_t framesWritten =
-      (frameBytes > 0) ? (bytesWrittenTotal / frameBytes) : 0;
-  if (!WavHeaderWriter::UpdateFileSize(RecordFile.get(), framesWritten,
-                                       channelCount, 2)) {
-    Trace::Error("RECORD: failed to update WAV header");
-    RecordFile.reset();
-    DeleteRecordingFile(filename);
-    return false;
-  }
-
-  RecordFile.reset();
-  if (outFramesWritten) {
-    *outFramesWritten = framesWritten;
-  }
+  totalRecordBytes = 0;
+  wavLimitReached = false;
   return true;
+}
+
+static bool AppendRecordingSamples(const uint16_t *samples, uint32_t count) {
+  constexpr uint64_t kMaxWavDataBytes = UINT32_MAX - 36ULL;
+  if (!RecordFile) {
+    return false;
+  }
+  const uint64_t availableBytes = kMaxWavDataBytes - totalRecordBytes;
+  uint32_t writeCount = static_cast<uint32_t>(
+      std::min<uint64_t>(count, availableBytes / sizeof(uint16_t)));
+  writeCount -= writeCount % recordChannelCount;
+  wavLimitReached = writeCount < count;
+  if (writeCount == 0) {
+    return true;
+  }
+  writeInProgress = true;
+  const int written =
+      RecordFile->Write(samples, static_cast<int>(sizeof(uint16_t)),
+                        static_cast<int>(writeCount));
+  writeInProgress = false;
+  if (written != static_cast<int>(writeCount)) {
+    Trace::Error("RECORD: SD write failed (file err=%d)", RecordFile->Error());
+    return false;
+  }
+  totalRecordBytes += static_cast<uint64_t>(writeCount) * sizeof(uint16_t);
+  totalSamplesWritten = static_cast<uint32_t>(
+      totalRecordBytes / (recordChannelCount * sizeof(uint16_t)));
+  return true;
+}
+
+static bool FinalizeRecordingWav() {
+  if (!RecordFile) {
+    return false;
+  }
+  const uint32_t frames = static_cast<uint32_t>(
+      totalRecordBytes / (recordChannelCount * sizeof(uint16_t)));
+  const bool ok = RecordFile->Sync() &&
+                  WavHeaderWriter::UpdateFileSize(RecordFile.get(), frames,
+                                                  recordChannelCount, 2);
+  RecordFile.reset();
+  if (!ok) {
+    DeleteRecordingFile(recordingFilename_.c_str());
+  }
+  return ok;
 }
 
 // Swap L/R channels for interleaved 16-bit stereo using a 32-bit rotate.
@@ -316,11 +292,10 @@ bool StartRecording(const char *filename, uint8_t threshold,
   recordingSessionActive = false;
   cancelRequested = false;
 
-  // TODO 0 milliseconds indicates unlimited duration recording
   if (milliseconds != 0) {
     recordDuration_ = pdMS_TO_TICKS(milliseconds);
   } else {
-    recordDuration_ = pdMS_TO_TICKS(kRecordRamSeconds * 1000);
+    recordDuration_ = MAX_INT32;
   }
 
   if (filename == nullptr || filename[0] == '\0') {
@@ -354,7 +329,9 @@ bool StartRecording(const char *filename, uint8_t threshold,
 
   // Reset sample counter
   totalSamplesWritten = 0;
-  recordRamSamples = 0;
+  totalRecordBytes = 0;
+  recordingWriteFailed = false;
+  wavLimitReached = false;
   lastRecordingSavedAudio = false;
   savingInProgress = false;
   savingProgressPercent = 0;
@@ -454,30 +431,37 @@ void Record(void *) {
 
       bool writeFailed = false;
       if (recordingSessionActive) {
+        writeFailed = recordingWriteFailed;
         if (cancelRequested) {
-          // Cancelled: throw away whatever is in the ram buffer. No file was
-          // created unless a write had already started, and that path closes
-          // and deletes it itself.
+          // Cancelled recordings are discarded even after their chunks reached
+          // the open WAV file.
+          const bool fileCreated = static_cast<bool>(RecordFile);
+          RecordFile.reset();
+          if (fileCreated) {
+            DeleteRecordingFile(recordingFilename_.c_str());
+          }
           savingInProgress = false;
           lastRecordingSavedAudio = false;
           totalSamplesWritten = 0;
-        } else if (recordRamSamples > 0) {
+        } else if (totalRecordBytes > 0 && RecordFile) {
           savingInProgress = true;
-          savingProgressPercent = 0;
-          const uint32_t bytesToWrite = recordRamSamples * sizeof(uint16_t);
-          uint32_t framesWritten = 0;
-          const uint8_t *data =
-              reinterpret_cast<const uint8_t *>(recordRamBuffer);
-          bool saved = PersistRecordingToWav(recordingFilename_.c_str(), data,
-                                             bytesToWrite, recordChannelCount,
-                                             &framesWritten);
-          totalSamplesWritten = framesWritten;
+          const bool saved = !recordingWriteFailed && FinalizeRecordingWav();
+          if (recordingWriteFailed) {
+            const bool fileCreated = static_cast<bool>(RecordFile);
+            RecordFile.reset();
+            if (fileCreated) {
+              DeleteRecordingFile(recordingFilename_.c_str());
+            }
+          }
           lastRecordingSavedAudio = saved;
           writeFailed = !saved;
           if (saved) {
             savingProgressPercent = 100;
           }
           savingInProgress = false;
+        } else if (RecordFile) {
+          RecordFile.reset();
+          DeleteRecordingFile(recordingFilename_.c_str());
         } else {
           // No captured audio: treat this as cancelled (no file created).
           lastRecordingSavedAudio = false;
@@ -527,44 +511,31 @@ void Record(void *) {
         buffersToSkip = buffersToSkip - 1;
         continue;
       }
-      uint32_t remainingSamples = kRecordRamSamples - recordRamSamples;
-      if (remainingSamples == 0) {
-        Trace::Log("RECORD", "RAM buffer full");
+      if (!RecordFile && !OpenRecordingWav()) {
+        recordingWriteFailed = true;
         recordingActive = false;
       } else {
         if (recordChannelCount == 1) {
           // Mic source is recorded as mono WAV and always uses the even lane
           // on ADV interleaved input.
           const uint32_t halfFrames = halfSamples / 2;
-          uint32_t copyFrames = halfFrames;
-          if (copyFrames > remainingSamples) {
-            copyFrames = remainingSamples;
-          }
-
-          for (uint32_t i = 0; i < copyFrames; ++i) {
-            recordRamBuffer[recordRamSamples + i] =
+          for (uint32_t i = 0; i < halfFrames; ++i) {
+            recordScratch[i] =
                 recordBuffer[offset + i * 2 + kMicInputLaneIndex];
           }
-          recordRamSamples += copyFrames;
-          totalSamplesWritten = recordRamSamples;
-
-          if (copyFrames < halfFrames) {
-            Trace::Log("RECORD", "RAM buffer full");
+          if (!AppendRecordingSamples(recordScratch, halfFrames)) {
+            recordingWriteFailed = true;
+            recordingActive = false;
+          } else if (wavLimitReached) {
             recordingActive = false;
           }
         } else {
-          uint32_t copySamples = halfSamples;
-          if (copySamples > remainingSamples) {
-            copySamples = remainingSamples;
-          }
-
-          SwapChannelsToBuffer(recordBuffer + offset,
-                               recordRamBuffer + recordRamSamples, copySamples);
-          recordRamSamples += copySamples;
-          totalSamplesWritten = recordRamSamples / 2;
-
-          if (copySamples < halfSamples) {
-            Trace::Log("RECORD", "RAM buffer full");
+          SwapChannelsToBuffer(recordBuffer + offset, recordScratch,
+                               halfSamples);
+          if (!AppendRecordingSamples(recordScratch, halfSamples)) {
+            recordingWriteFailed = true;
+            recordingActive = false;
+          } else if (wavLimitReached) {
             recordingActive = false;
           }
         }
