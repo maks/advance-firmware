@@ -60,6 +60,66 @@ inline void Build(const int16_t *samples, uint32_t channels, uint32_t start,
     first = next;
   }
 }
+
+// Find attack onsets using bounded peak windows. A local floor is estimated
+// from the quietest preceding window; the global relative threshold rejects
+// low level noise while minimum spacing groups adjacent attack windows.
+inline uint32_t DetectAttacks(const int16_t *samples, uint32_t channels,
+                              uint32_t start, uint32_t end,
+                              uint32_t windowFrames, uint32_t minSpacingFrames,
+                              uint16_t absoluteThreshold,
+                              uint8_t relativePeakPercent, uint32_t *outFrames,
+                              uint32_t capacity) {
+  if (!samples || channels == 0 || end <= start || windowFrames == 0 ||
+      !outFrames || capacity == 0) {
+    return 0;
+  }
+
+  uint32_t globalPeak = 0;
+  for (uint32_t frame = start; frame < end; frame += windowFrames) {
+    const uint32_t windowEnd = std::min(end, frame + windowFrames);
+    uint32_t windowPeak = 0;
+    for (uint32_t i = frame; i < windowEnd; ++i) {
+      const int32_t value = samples[static_cast<size_t>(i) * channels];
+      windowPeak = std::max(windowPeak,
+                            static_cast<uint32_t>(value < 0 ? -value : value));
+    }
+    globalPeak = std::max(globalPeak, windowPeak);
+  }
+  if (globalPeak < absoluteThreshold) {
+    return 0;
+  }
+
+  const uint32_t relativeThreshold =
+      globalPeak * std::min<uint32_t>(relativePeakPercent, 100) / 100;
+  const uint32_t baseThreshold =
+      std::max<uint32_t>(absoluteThreshold, relativeThreshold);
+  uint32_t quietest = 0;
+  uint32_t previousPeak = 0;
+  uint32_t count = 0;
+  for (uint32_t frame = start; frame < end; frame += windowFrames) {
+    const uint32_t windowEnd = std::min(end, frame + windowFrames);
+    uint32_t windowPeak = 0;
+    for (uint32_t i = frame; i < windowEnd; ++i) {
+      const int32_t value = samples[static_cast<size_t>(i) * channels];
+      windowPeak = std::max(windowPeak,
+                            static_cast<uint32_t>(value < 0 ? -value : value));
+    }
+
+    const uint32_t threshold = std::max(
+        baseThreshold, quietest > UINT32_MAX / 4 ? UINT32_MAX : quietest * 4);
+    if (windowPeak >= threshold && previousPeak < threshold &&
+        (count == 0 || frame - outFrames[count - 1] >= minSpacingFrames)) {
+      if (count == capacity) {
+        break;
+      }
+      outFrames[count++] = frame;
+    }
+    quietest = std::min(quietest, windowPeak);
+    previousPeak = windowPeak;
+  }
+  return count;
+}
 } // namespace SampleWaveform
 
 #endif
