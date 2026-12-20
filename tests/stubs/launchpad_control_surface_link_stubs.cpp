@@ -24,7 +24,91 @@ int gPlayerSongStartButtonCallCount = 0;
 int gPlayerPlayNoteCallCount = 0;
 int gPlayerStopNoteCallCount = 0;
 SequencerMode gSequencerMode = SM_SONG;
+
+// Control-surface recording state shared by the Launchpad and SMC tests.
+constexpr int kTestChannelCount = 8;
+int gSmcVolumes[kTestChannelCount] = {0};
+int gSmcVolumeApplyCount = 0;
+int gSmcPlayCallCount = 0;
+int gSmcStopCallCount = 0;
+int gSmcVoiceDeltaCallCount = 0;
+int gSmcLastVoiceDeltaChannel = -1;
+int gSmcLastVoiceDeltaEncoder = -1;
+int gSmcLastVoiceDeltaValue = 0;
+bool gSmcChannelMutes[kTestChannelCount] = {false};
+bool gSmcIsPlaying = false;
+// Records the most recent raw SMC LED send for test assertions.
+int gSmcLedSendCount = 0;
+uint8_t gSmcLastLedStatus = 0;
+uint8_t gSmcLastLedNote = 0;
+uint8_t gSmcLastLedVelocity = 0;
 } // namespace
+
+void ResetSmcPlayerTestState() {
+  gSmcIsPlaying = false;
+  for (int &volume : gSmcVolumes) {
+    volume = 0;
+  }
+  gSmcVolumeApplyCount = 0;
+  gSmcPlayCallCount = 0;
+  gSmcStopCallCount = 0;
+  gSmcVoiceDeltaCallCount = 0;
+  gSmcLastVoiceDeltaChannel = -1;
+  gSmcLastVoiceDeltaEncoder = -1;
+  gSmcLastVoiceDeltaValue = 0;
+  for (bool &mute : gSmcChannelMutes) {
+    mute = false;
+  }
+  gSmcLedSendCount = 0;
+  gSmcLastLedStatus = 0;
+  gSmcLastLedNote = 0;
+  gSmcLastLedVelocity = 0;
+}
+
+void SetSmcTestChannelVolume(int channel, int volume) {
+  gSmcVolumes[channel] = volume;
+}
+
+int GetSmcTestChannelVolume(int channel) { return gSmcVolumes[channel]; }
+
+int GetSmcVolumeApplyCount() { return gSmcVolumeApplyCount; }
+
+int GetSmcPlayCallCount() { return gSmcPlayCallCount; }
+
+int GetSmcStopCallCount() { return gSmcStopCallCount; }
+
+int GetSmcVoiceDeltaCallCount() { return gSmcVoiceDeltaCallCount; }
+
+int GetSmcLastVoiceDeltaChannel() { return gSmcLastVoiceDeltaChannel; }
+
+int GetSmcLastVoiceDeltaEncoder() { return gSmcLastVoiceDeltaEncoder; }
+
+int GetSmcLastVoiceDeltaValue() { return gSmcLastVoiceDeltaValue; }
+
+void Player::SetChannelMute(int channel, bool mute) {
+  if ((channel >= 0) && (channel < kTestChannelCount)) {
+    ++channelMuteRevision_[channel];
+    gSmcChannelMutes[channel] = mute;
+  }
+}
+
+bool Player::IsChannelMuted(int channel) {
+  return (channel >= 0) && (channel < kTestChannelCount) &&
+         gSmcChannelMutes[channel];
+}
+
+void SetSmcTestIsPlaying(bool playing) { gSmcIsPlaying = playing; }
+
+bool Player::IsPlaying() { return gSmcIsPlaying; }
+
+void SetSmcTestChannelMute(int channel, bool mute) {
+  Player::GetInstance()->SetChannelMute(channel, mute);
+}
+
+bool GetSmcTestChannelMute(int channel) {
+  return (channel >= 0) && (channel < kTestChannelCount) &&
+         gSmcChannelMutes[channel];
+}
 
 void ResetLaunchpadControlSurfaceTestState() {
   gPlayerSongStartButtonCallCount = 0;
@@ -62,6 +146,28 @@ void MidiService::SendControlSurfaceRawImmediate(const uint8_t *data,
                                                  uint8_t len) {
   (void)data;
   (void)len;
+}
+
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *data, uint8_t len) {
+  if ((data != nullptr) && (len >= 3)) {
+    gSmcLedSendCount++;
+    gSmcLastLedStatus = data[0];
+    gSmcLastLedNote = data[1];
+    gSmcLastLedVelocity = data[2];
+  }
+  return true;
+}
+
+int GetSmcLedSendCount() { return gSmcLedSendCount; }
+
+bool GetSmcLastLedMessage(uint8_t &status, uint8_t &note, uint8_t &velocity) {
+  if (gSmcLedSendCount == 0) {
+    return false;
+  }
+  status = gSmcLastLedStatus;
+  note = gSmcLastLedNote;
+  velocity = gSmcLastLedVelocity;
+  return true;
 }
 
 ApcMiniMk2Surface::ApcMiniMk2Surface() : ControlSurfaceDevice(8) {}
@@ -177,6 +283,34 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
   (void)inputSource;
 }
 
+int Player::GetControlSurfaceChannelVolume(uint8_t songChannel) const {
+  if (songChannel >= kTestChannelCount) {
+    return 0;
+  }
+  return gSmcVolumes[songChannel];
+}
+
+void Player::ApplyControlSurfaceChannelVolume(uint8_t songChannel, int volume) {
+  if (songChannel < kTestChannelCount) {
+    gSmcVolumes[songChannel] = volume;
+  }
+  gSmcVolumeApplyCount++;
+}
+
+void Player::ApplyControlSurfaceVoiceDelta(uint8_t songChannel,
+                                           uint8_t encoderIndex, int delta) {
+  gSmcVoiceDeltaCallCount++;
+  gSmcLastVoiceDeltaChannel = songChannel;
+  gSmcLastVoiceDeltaEncoder = encoderIndex;
+  gSmcLastVoiceDeltaValue = delta;
+}
+
+void Player::ControlSurfacePlay() { gSmcPlayCallCount++; }
+
+void Player::ControlSurfaceStop() { gSmcStopCallCount++; }
+
+void Player::ControlSurfaceTransportToggle() {}
+
 void Player::OnMidiInputAssignmentChanged(uint8_t songChannel) {
   (void)songChannel;
 }
@@ -199,16 +333,6 @@ QueueingMode Player::GetQueueingMode(int i) {
 unsigned char Player::GetQueuePosition(int i) {
   (void)i;
   return 0;
-}
-
-void Player::SetChannelMute(int channel, bool mute) {
-  (void)channel;
-  (void)mute;
-}
-
-bool Player::IsChannelMuted(int channel) {
-  (void)channel;
-  return false;
 }
 
 void Player::FillControlSurfaceState(ControlSurfaceState &state,

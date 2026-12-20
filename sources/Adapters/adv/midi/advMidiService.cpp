@@ -42,5 +42,8 @@ void advMidiService::poll() {
 };
 
 void advMidiService::registerControlSurfaceInputs(IControlSurface &surface) {
-  surface.RegisterMidiInput(usbMidiInDevice_);
+  // Control surfaces are dispatched directly by MidiService through their
+  // USB host port bindings; they no longer observe the shared USB input, so
+  // registering it here would double-deliver messages.
+  (void)surface;
 }

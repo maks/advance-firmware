@@ -31,8 +31,8 @@ constexpr int kControlSurfaceAuto = 1;
 MidiService::MidiService()
     : usbControlSurfaceOutDevice_(nullptr), activeMidiChannelMask_(0),
       started_(false), sendSync_(true),
-      activeDetectedControlSurfaceType_(USB_HOST_CONTROL_SURFACE_NONE),
-      controlSurface_(nullptr) {
+      lastOrdinaryRxSlot_(ControlSurfaceBindings::kInvalidSlot),
+      gridSurface_(nullptr) {
   for (int i = 0; i < MIDI_MAX_BUFFERS; i++) {
     queues_[i].clear();
   }
@@ -93,36 +93,38 @@ bool MidiService::Start() {
   currentOutQueue_ = 0;
   started_ = true;
   startDevice();
-  if (controlSurface_ != nullptr) {
-    controlSurface_->Start();
+  if (gridSurface_ != nullptr) {
+    gridSurface_->Start();
   }
+  smcMixerSurface_.Start();
   return true;
 };
 
 void MidiService::Stop() {
   started_ = false;
-  if (controlSurface_ != nullptr) {
-    controlSurface_->Stop();
+  if (gridSurface_ != nullptr) {
+    gridSurface_->Stop();
   }
+  smcMixerSurface_.Stop();
   stopDevice();
 };
 
 bool MidiService::HasControlSurfaceSongWindow() const {
-  return (controlSurface_ != nullptr) && controlSurface_->HasSongWindow();
+  return (gridSurface_ != nullptr) && gridSurface_->HasSongWindow();
 }
 
 uint32_t MidiService::GetControlSurfaceSongWindowOffset() const {
-  if (controlSurface_ == nullptr) {
+  if (gridSurface_ == nullptr) {
     return 0;
   }
-  return controlSurface_->GetSongWindowOffset();
+  return gridSurface_->GetSongWindowOffset();
 }
 
 uint32_t MidiService::GetControlSurfaceSongWindowRowCount() const {
-  if (controlSurface_ == nullptr) {
+  if (gridSurface_ == nullptr) {
     return 0;
   }
-  return controlSurface_->GetSongWindowRowCount();
+  return gridSurface_->GetSongWindowRowCount();
 }
 
 void MidiService::QueueMessage(MidiMessage &m) {
@@ -169,6 +171,14 @@ void MidiService::SendControlSurfaceRawImmediate(const uint8_t *data,
   if (usbControlSurfaceOutDevice_ != nullptr) {
     usbControlSurfaceOutDevice_->SendRawBytes(data, len);
   }
+}
+
+bool MidiService::SendSmcMixerRawImmediate(const uint8_t *data, uint8_t len) {
+  if (usbControlSurfaceOutDevice_ != nullptr) {
+    return usbControlSurfaceOutDevice_->SendTargetedRawBytes(
+        data, len, MidiOutDevice::UsbMidiOutTarget::SmcMixer);
+  }
+  return false;
 }
 
 PICOTRACKER_FAST_CODE("midi_service_trigger")
@@ -220,7 +230,6 @@ void MidiService::Update(Observable &o, I_ObservableData *d) {
     sendSync_ = sync != 0;
   } break;
   case FourCC::VarMidiControlSurface: {
-    activeDetectedControlSurfaceType_ = USB_HOST_CONTROL_SURFACE_NONE;
     reconcileControlSurfaceSelection();
   } break;
   }
@@ -248,21 +257,24 @@ void MidiService::OnMidiClock() {
 }
 
 void MidiService::RefreshControlSurfaceSelection() {
-  activeDetectedControlSurfaceType_ = USB_HOST_CONTROL_SURFACE_NONE;
   reconcileControlSurfaceSelection();
 }
 
 void MidiService::ReloadControlSurface() {
-  if (controlSurface_ == nullptr) {
+  // A project bind resets the SMC select channel, button edges, and pickup
+  // state along with the grid surface re-initialisation.
+  smcMixerSurface_.ResetInteractionState();
+
+  if (gridSurface_ == nullptr) {
     return;
   }
 
-  controlSurface_->Stop();
-  controlSurface_->Init(*this);
-  registerControlSurfaceInputs(*controlSurface_);
-  controlSurface_->SetEnabled(true);
+  gridSurface_->Stop();
+  gridSurface_->Init(*this);
+  registerControlSurfaceInputs(*gridSurface_);
+  gridSurface_->SetEnabled(true);
   if (started_) {
-    controlSurface_->Start();
+    gridSurface_->Start();
   }
 }
 
@@ -272,6 +284,8 @@ void MidiService::LoadProjectSettings(const Project &project) {
     SetInputProgramForChannel(
         midiChannel, project.song_.GetMidiDefaultInstrumentIndex(midiChannel));
   }
+  // On project bind, reset SMC Select to channel 1, button edges, and pickup.
+  smcMixerSurface_.ResetInteractionState();
 }
 
 void MidiService::SetInputProgramForChannel(int midiChannel, uint8_t program) {
@@ -291,6 +305,95 @@ bool MidiService::IsInputProgramSelected(int midiChannel,
     }
   }
   return false;
+}
+
+void MidiService::OnUsbHostMidiPortMounted(
+    uint8_t slot, uint8_t interfaceNumber, uint16_t vendorId,
+    uint16_t productId, uint8_t rxCableCount, uint8_t txCableCount) {
+  bindings_.OnPortMounted(slot, interfaceNumber, vendorId, productId,
+                          rxCableCount, txCableCount);
+  Trace::Log(
+      "MIDI", "USB host MIDI port mounted slot=%u itf=%u vid=%04x pid=%04x",
+      static_cast<unsigned>(slot), static_cast<unsigned>(interfaceNumber),
+      static_cast<unsigned>(vendorId), static_cast<unsigned>(productId));
+  reconcileControlSurfaceSelection();
+}
+
+void MidiService::OnUsbHostMidiPortUmounted(uint8_t slot) {
+  bindings_.OnPortUmounted(slot);
+  Trace::Log("MIDI", "USB host MIDI port unmounted slot=%u",
+             static_cast<unsigned>(slot));
+  reconcileControlSurfaceSelection();
+}
+
+void MidiService::OnUsbHostRoleChanged() {
+  bindings_.OnAllPortsRemoved();
+  onOrdinaryRxOwnerChanged();
+  reconcileControlSurfaceSelection();
+}
+
+void MidiService::OnUsbHostMidiMessage(uint8_t slot, uint8_t cable,
+                                       MidiMessage &message) {
+  const UsbHostMidiRoute route = bindings_.RouteMessage(slot, cable);
+  switch (route.target) {
+  case UsbHostMidiRouteTarget::SmcMixer:
+    // The SMC-Mixer consumes everything routed to it; unsupported messages
+    // are ignored so button notes cannot trigger instruments.
+    smcMixerSurface_.OnMidiMessage(message);
+    break;
+
+  case UsbHostMidiRouteTarget::GridSurface:
+    if (gridSurface_ != nullptr) {
+      gridSurface_->OnMidiMessage(message);
+    }
+    if (!message.IsConsumed() && route.ordinaryFallback) {
+      feedOrdinaryHostMessage(message);
+    }
+    break;
+
+  case UsbHostMidiRouteTarget::OrdinaryIn:
+    feedOrdinaryHostMessage(message);
+    break;
+
+  case UsbHostMidiRouteTarget::Drop:
+  default:
+    break;
+  }
+}
+
+#if ENABLE_USB_MIDI_DEBUG
+void MidiService::OnUsbHostMidiDebugPacket(uint8_t slot,
+                                           const uint8_t packet[4],
+                                           bool decoded) {
+  UsbHostMidiDebugInfo &info = usbHostMidiDebug_;
+  info.packetCount++;
+  if (!decoded) {
+    info.dropCount++;
+  }
+  info.slot = slot;
+  info.cable = packet[0] >> 4;
+  info.packet[0] = packet[0];
+  info.packet[1] = packet[1];
+  info.packet[2] = packet[2];
+  info.packet[3] = packet[3];
+  info.decoded = decoded;
+}
+
+UsbHostMidiDebugInfo MidiService::GetUsbHostMidiDebugInfo() const {
+  return usbHostMidiDebug_;
+}
+#endif
+
+bool MidiService::ResolveUsbHostTxTarget(bool channelMessage, uint8_t &slot,
+                                         uint32_t &mountGeneration,
+                                         uint8_t &cable) {
+  return bindings_.ResolveTxTarget(channelMessage, slot, mountGeneration,
+                                   cable);
+}
+
+bool MidiService::IsUsbHostTxTargetMounted(uint8_t slot,
+                                           uint32_t mountGeneration) {
+  return bindings_.IsTxTargetMounted(slot, mountGeneration);
 }
 
 void MidiService::flushOutQueue() {
@@ -356,48 +459,6 @@ void MidiService::registerUsbControlSurfaceOutDevice(MidiOutDevice &device) {
   usbControlSurfaceOutDevice_ = &device;
 }
 
-void MidiService::configureControlSurface(int surfaceSelection) {
-  IControlSurface *selectedSurface = nullptr;
-  switch (surfaceSelection) {
-  case kControlSurfaceAuto:
-    switch (activeDetectedControlSurfaceType_) {
-    case USB_HOST_CONTROL_SURFACE_LAUNCHPAD_MINI_MK3:
-      selectedSurface = &launchpadMiniMk3Surface_;
-      break;
-    case USB_HOST_CONTROL_SURFACE_APC_MINI_MK2:
-      selectedSurface = &apcMiniMk2Surface_;
-      break;
-    default:
-      break;
-    }
-    break;
-  case kControlSurfaceOff:
-  default:
-    break;
-  }
-
-  if (controlSurface_ == selectedSurface) {
-    return;
-  }
-
-  if (controlSurface_ != nullptr) {
-    controlSurface_->Stop();
-    controlSurface_->SetEnabled(false);
-  }
-
-  controlSurface_ = selectedSurface;
-  if (controlSurface_ == nullptr) {
-    return;
-  }
-
-  controlSurface_->Init(*this);
-  registerControlSurfaceInputs(*controlSurface_);
-  controlSurface_->SetEnabled(true);
-  if (started_) {
-    controlSurface_->Start();
-  }
-}
-
 void MidiService::reconcileControlSurfaceSelection() {
   auto config = Config::GetInstance();
   if (config == nullptr) {
@@ -411,13 +472,106 @@ void MidiService::reconcileControlSurfaceSelection() {
   }
 
   const int surfaceSelection = midiControlSurfaceVar->GetInt();
-  UsbHostControlSurfaceType detectedSurfaceType = USB_HOST_CONTROL_SURFACE_NONE;
-  if (surfaceSelection == kControlSurfaceAuto) {
-    detectedSurfaceType = usbHostControlSurfaceType();
+  applyControlSurfaceBindings(surfaceSelection == kControlSurfaceAuto);
+}
+
+void MidiService::applyControlSurfaceBindings(bool surfacesEnabled) {
+  bindings_.Reconcile(surfacesEnabled);
+
+  // Grid surface lifecycle. The first mounted LP Mini or APC Mini stays the
+  // grid until it disconnects; a second grid waits for a binding and never
+  // receives the first grid's LED traffic.
+  IControlSurface *desiredGridSurface = nullptr;
+  const ControlSurfacePortBinding &gridBinding = bindings_.GridBinding();
+  if (gridBinding.bound) {
+    switch (gridBinding.surfaceType) {
+    case USB_HOST_CONTROL_SURFACE_LAUNCHPAD_MINI_MK3:
+      desiredGridSurface = &launchpadMiniMk3Surface_;
+      break;
+    case USB_HOST_CONTROL_SURFACE_APC_MINI_MK2:
+      desiredGridSurface = &apcMiniMk2Surface_;
+      break;
+    default:
+      break;
+    }
   }
 
-  activeDetectedControlSurfaceType_ = detectedSurfaceType;
-  configureControlSurface(surfaceSelection);
+  if (activeGridBinding_ != gridBinding) {
+    activeGridBinding_ = gridBinding;
+    if (gridSurface_ != nullptr) {
+      gridSurface_->Stop();
+      gridSurface_->SetEnabled(false);
+    }
+    gridSurface_ = desiredGridSurface;
+    if (gridSurface_ != nullptr) {
+      gridSurface_->Init(*this);
+      registerControlSurfaceInputs(*gridSurface_);
+      gridSurface_->SetEnabled(true);
+      if (started_) {
+        gridSurface_->Start();
+      }
+    }
+  }
+
+  // SMC-Mixer lifecycle. Binding changes reset its select channel, button
+  // edges, and pickup.
+  const auto &smcBinding = bindings_.SmcBinding();
+  if (activeSmcBinding_ != smcBinding) {
+    smcMixerSurface_.Stop();
+    smcMixerSurface_.SetEnabled(false);
+    activeSmcBinding_ = smcBinding;
+    if (smcBinding.bound) {
+      smcMixerSurface_.Init(*this);
+      smcMixerSurface_.SetEnabled(true);
+      if (started_) {
+        smcMixerSurface_.Start();
+      }
+    }
+  }
+
+  // Ordinary RX ownership changes release USB-owned notes, reset pickups,
+  // and reload the USB input defaults before the new owner is accepted.
+  if (bindings_.OrdinaryRxSlot() != lastOrdinaryRxSlot_) {
+    lastOrdinaryRxSlot_ = bindings_.OrdinaryRxSlot();
+    onOrdinaryRxOwnerChanged();
+  }
+}
+
+void MidiService::onOrdinaryRxOwnerChanged() {
+  Player *player = Player::GetExistingInstance();
+  if (player != nullptr) {
+    // Release USB-owned notes and reset pickups held by the old owner.
+    player->ReleaseMidiInputSource(MidiInputSource::Usb);
+  }
+  // Reload Program Change defaults for the USB input before it accepts
+  // messages from the new owner. Scoped to USB devices so a DIN controller
+  // keeps its manual program selections across USB hotplug.
+  const Project *project = (player != nullptr) ? player->GetProject() : nullptr;
+  for (MidiInDevice *device : inList_) {
+    if ((device == nullptr) ||
+        (device->GetInputSource() != MidiInputSource::Usb)) {
+      continue;
+    }
+    device->ResetParser();
+    if (project != nullptr) {
+      for (int midiChannel = 0; midiChannel < MIDI_INPUT_CHANNEL_COUNT;
+           midiChannel++) {
+        device->SetProgramForChannel(
+            midiChannel,
+            project->song_.GetMidiDefaultInstrumentIndex(midiChannel));
+      }
+    }
+  }
+}
+
+void MidiService::feedOrdinaryHostMessage(MidiMessage &message) {
+  for (MidiInDevice *device : inList_) {
+    if ((device != nullptr) &&
+        (device->GetInputSource() == MidiInputSource::Usb)) {
+      device->ProcessHostMessage(message);
+      return;
+    }
+  }
 }
 
 void MidiService::registerControlSurfaceInputs(IControlSurface &surface) {
@@ -460,8 +614,13 @@ void MidiService::RegisterActiveChannel(uint8_t channel) {
 
 bool MidiService::isUsbOutReservedForControlSurface(
     const MidiOutDevice *dev) const {
+  // Only a bound grid reserves the USB output: the TX router delivers every
+  // message to the grid port, so ordinary output is narrowed to system
+  // real-time passthrough here. The SMC-Mixer is input-only by routing -
+  // ResolveTxTarget never targets its port - so reserving on it would only
+  // silence ordinary devices on other USB MIDI ports.
   return (usbControlSurfaceOutDevice_ != nullptr) &&
-         (controlSurface_ != nullptr) && (dev == usbControlSurfaceOutDevice_);
+         bindings_.GridBinding().bound && (dev == usbControlSurfaceOutDevice_);
 }
 
 bool MidiService::isMessageAllowedWhileUsbReservedForControlSurface(

@@ -19,9 +19,9 @@ typedef enum UsbHostControlSurfaceType {
   USB_HOST_CONTROL_SURFACE_NONE = 0,
   USB_HOST_CONTROL_SURFACE_APC_MINI_MK2 = 1,
   USB_HOST_CONTROL_SURFACE_LAUNCHPAD_MINI_MK3 = 2,
+  USB_HOST_CONTROL_SURFACE_SMC_MIXER = 3,
 } UsbHostControlSurfaceType;
 
-UsbHostControlSurfaceType usbHostControlSurfaceType(void);
 bool usbHostModeActive(void);
 
 #ifdef __cplusplus
