@@ -160,6 +160,9 @@ public:
   bool IsChannelPlaying(int channel);
   void SetChannelMute(int channel, bool mute);
   bool IsChannelMuted(int channel);
+  uint32_t GetChannelMuteRevision(int channel) const {
+    return channelMuteRevision_[channel];
+  }
   int GetChannelSongPlayPosition(int channel);
 
   // Live queuing
@@ -306,6 +309,7 @@ private:
 
   double startTime_;
 
+  uint32_t channelMuteRevision_[SONG_CHANNEL_COUNT]{};
   char instrumentOnChannel_[SONG_CHANNEL_COUNT][3];
 
   // Live queuing system

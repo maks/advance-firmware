@@ -199,7 +199,10 @@ void Player::Close() {
 };
 
 void Player::SetChannelMute(int channel, bool mute) {
-  mixer_.SetChannelMute(channel, mute);
+  if (channel >= 0 && channel < SONG_CHANNEL_COUNT) {
+    ++channelMuteRevision_[channel];
+    mixer_.SetChannelMute(channel, mute);
+  }
 };
 
 bool Player::IsChannelMuted(int channel) {

@@ -240,12 +240,12 @@ ControlSurfaceBindings::OrderedMountedSlots() const {
 
 uint8_t ControlSurfaceBindings::FirstMountedSlotByOrder(
     UsbHostControlSurfaceType wantedType, bool excludeSurfaces,
-    uint32_t &mountOrder) const {
+    uint32_t &mountOrder, bool requireTx) const {
   uint8_t bestSlot = kInvalidSlot;
   mountOrder = 0;
   for (uint8_t slot = 0; slot < kUsbHostMidiSlotCount; slot++) {
     const UsbHostMidiPortRecord &record = ports_[slot];
-    if (!record.mounted) {
+    if (!record.mounted || (requireTx && record.txCableCount == 0)) {
       continue;
     }
     if (excludeSurfaces &&
@@ -398,6 +398,9 @@ bool ControlSurfaceBindings::ResolveTxTarget(bool channelMessage, uint8_t &slot,
   // input-only and never receives feedback in the first release.
   if (IsBindingValid(gridBinding_)) {
     const UsbHostMidiPortRecord &record = ports_[gridBinding_.slot];
+    if (record.txCableCount == 0) {
+      return false;
+    }
     slot = gridBinding_.slot;
     mountGeneration = gridBinding_.mountGeneration;
     cable = TxCableFor(record, channelMessage, gridBinding_.surfaceType);
@@ -410,7 +413,7 @@ bool ControlSurfaceBindings::ResolveTxTarget(bool channelMessage, uint8_t &slot,
   // serve feedback through the grid path above). With surfaces off they
   // are eligible, mirroring the ordinary RX owner selection.
   const uint8_t candidate = FirstMountedSlotByOrder(
-      USB_HOST_CONTROL_SURFACE_NONE, surfacesEnabled_, order);
+      USB_HOST_CONTROL_SURFACE_NONE, surfacesEnabled_, order, true);
   if (candidate == kInvalidSlot) {
     return false;
   }
@@ -425,7 +428,8 @@ bool ControlSurfaceBindings::ResolveTxTarget(bool channelMessage, uint8_t &slot,
 bool ControlSurfaceBindings::ResolveSmcTxTarget(uint8_t &slot,
                                                 uint32_t &mountGeneration,
                                                 uint8_t &cable) const {
-  if (!IsBindingValid(smcBinding_)) {
+  if (!IsBindingValid(smcBinding_) ||
+      ports_[smcBinding_.slot].txCableCount == 0) {
     return false;
   }
   slot = smcBinding_.slot;

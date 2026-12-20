@@ -127,6 +127,7 @@ private:
   // Solo toggle state and whether the solo logic currently mutes the channel.
   bool soloed_[kFaderCount];
   bool soloMuted_[kFaderCount]{};
+  uint32_t soloMuteRevision_[kFaderCount]{};
   // Last lamp state sent per channel: -1 unknown (force), 0 clear, 1 lit.
   int8_t lastMuteLed_[kFaderCount];
   int8_t lastSoloLed_[kFaderCount];

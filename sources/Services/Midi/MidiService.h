@@ -172,7 +172,8 @@ private:
   // True while the previous reconcile observed a different ordinary RX owner.
   uint8_t lastOrdinaryRxSlot_;
   IControlSurface *gridSurface_;
-  bool smcSurfaceBound_;
+  ControlSurfacePortBinding activeGridBinding_;
+  ControlSurfacePortBinding activeSmcBinding_;
   SmcMixerSurface smcMixerSurface_;
   ApcMiniMk2Surface apcMiniMk2Surface_;
   LaunchpadMiniMk3Surface launchpadMiniMk3Surface_;

@@ -32,7 +32,7 @@ MidiService::MidiService()
     : usbControlSurfaceOutDevice_(nullptr), activeMidiChannelMask_(0),
       started_(false), sendSync_(true),
       lastOrdinaryRxSlot_(ControlSurfaceBindings::kInvalidSlot),
-      gridSurface_(nullptr), smcSurfaceBound_(false) {
+      gridSurface_(nullptr) {
   for (int i = 0; i < MIDI_MAX_BUFFERS; i++) {
     queues_[i].clear();
   }
@@ -496,7 +496,8 @@ void MidiService::applyControlSurfaceBindings(bool surfacesEnabled) {
     }
   }
 
-  if (gridSurface_ != desiredGridSurface) {
+  if (activeGridBinding_ != gridBinding) {
+    activeGridBinding_ = gridBinding;
     if (gridSurface_ != nullptr) {
       gridSurface_->Stop();
       gridSurface_->SetEnabled(false);
@@ -514,18 +515,17 @@ void MidiService::applyControlSurfaceBindings(bool surfacesEnabled) {
 
   // SMC-Mixer lifecycle. Binding changes reset its select channel, button
   // edges, and pickup.
-  const bool smcBound = bindings_.SmcBinding().bound;
-  if (smcBound != smcSurfaceBound_) {
-    smcSurfaceBound_ = smcBound;
-    if (smcBound) {
+  const auto &smcBinding = bindings_.SmcBinding();
+  if (activeSmcBinding_ != smcBinding) {
+    smcMixerSurface_.Stop();
+    smcMixerSurface_.SetEnabled(false);
+    activeSmcBinding_ = smcBinding;
+    if (smcBinding.bound) {
       smcMixerSurface_.Init(*this);
       smcMixerSurface_.SetEnabled(true);
       if (started_) {
         smcMixerSurface_.Start();
       }
-    } else {
-      smcMixerSurface_.Stop();
-      smcMixerSurface_.SetEnabled(false);
     }
   }
 

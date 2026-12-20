@@ -332,6 +332,23 @@ TEST_CASE("Auto Off admits controllers for ordinary TX") {
   CHECK(slot == 0);
 }
 
+TEST_CASE("Input-only USB interfaces cannot own TX") {
+  ControlSurfaceBindings bindings;
+  bindings.OnPortMounted(0, 2, kGenericVid, kGenericPid, 1, 0);
+  bindings.OnPortMounted(1, 3, kSmcVid, kSmcPid, 1, 0);
+  bindings.Reconcile(true);
+  uint8_t slot = 0;
+  uint32_t generation = 0;
+  uint8_t cable = 0;
+  CHECK_FALSE(bindings.ResolveTxTarget(true, slot, generation, cable));
+  CHECK_FALSE(bindings.ResolveSmcTxTarget(slot, generation, cable));
+  bindings.OnPortUmounted(1);
+  bindings.OnPortMounted(1, 4, kGenericVid, kGenericPid, 1, 1);
+  bindings.Reconcile(true);
+  REQUIRE(bindings.ResolveTxTarget(true, slot, generation, cable));
+  CHECK(slot == 1);
+}
+
 TEST_CASE("TX cable nibbles follow surface and message type") {
   {
     // LP Mini: channel messages use cable 1, SysEx/system use cable 0.
@@ -710,6 +727,28 @@ TEST_CASE("Manual mute during solo survives the solo release") {
   for (int channel = 2; channel < 8; channel++) {
     CHECK_FALSE(GetSmcTestChannelMute(channel));
   }
+}
+
+TEST_CASE("External mute changes survive solo release and reset") {
+  ResetSmcPlayerTestState();
+  MidiService midiService;
+  SmcMixerSurface surface;
+  REQUIRE(surface.Init(midiService));
+  REQUIRE(surface.Start());
+  MidiMessage soloPress = NoteOn(8, 127);
+  surface.OnMidiMessage(soloPress);
+  REQUIRE(GetSmcTestChannelMute(1));
+  SetSmcTestChannelMute(1, false);
+  SetSmcTestChannelMute(1, true);
+  surface.OnMidiMessage(soloPress);
+  CHECK(GetSmcTestChannelMute(1));
+  CHECK_FALSE(GetSmcTestChannelMute(2));
+  surface.OnMidiMessage(soloPress);
+  SetSmcTestChannelMute(2, false);
+  SetSmcTestChannelMute(2, true);
+  surface.ResetInteractionState();
+  CHECK(GetSmcTestChannelMute(2));
+  CHECK_FALSE(GetSmcTestChannelMute(3));
 }
 
 TEST_CASE("Solo preserves a manual mute and reset releases solo mutes") {

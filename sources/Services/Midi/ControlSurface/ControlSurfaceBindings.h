@@ -36,6 +36,7 @@ struct UsbHostMidiPortRecord {
 // One surface-to-interface binding. Valid only while the bound port is still
 // mounted at the same mount generation.
 struct ControlSurfacePortBinding {
+  bool operator==(const ControlSurfacePortBinding &) const = default;
   bool bound = false;
   uint8_t slot = 0;
   uint32_t mountGeneration = 0;
@@ -125,8 +126,8 @@ private:
   // Mounted slots sorted by mount order, terminated by kInvalidSlot.
   etl::array<uint8_t, kUsbHostMidiSlotCount + 1> OrderedMountedSlots() const;
   uint8_t FirstMountedSlotByOrder(UsbHostControlSurfaceType wantedType,
-                                  bool excludeSurfaces,
-                                  uint32_t &mountOrder) const;
+                                  bool excludeSurfaces, uint32_t &mountOrder,
+                                  bool requireTx = false) const;
   static uint8_t TxCableFor(const UsbHostMidiPortRecord &record,
                             bool channelMessage,
                             UsbHostControlSurfaceType surfaceType);

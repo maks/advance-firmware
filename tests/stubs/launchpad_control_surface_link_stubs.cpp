@@ -87,6 +87,7 @@ int GetSmcLastVoiceDeltaValue() { return gSmcLastVoiceDeltaValue; }
 
 void Player::SetChannelMute(int channel, bool mute) {
   if ((channel >= 0) && (channel < kTestChannelCount)) {
+    ++channelMuteRevision_[channel];
     gSmcChannelMutes[channel] = mute;
   }
 }
@@ -101,9 +102,7 @@ void SetSmcTestIsPlaying(bool playing) { gSmcIsPlaying = playing; }
 bool Player::IsPlaying() { return gSmcIsPlaying; }
 
 void SetSmcTestChannelMute(int channel, bool mute) {
-  if ((channel >= 0) && (channel < kTestChannelCount)) {
-    gSmcChannelMutes[channel] = mute;
-  }
+  Player::GetInstance()->SetChannelMute(channel, mute);
 }
 
 bool GetSmcTestChannelMute(int channel) {

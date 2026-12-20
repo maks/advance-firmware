@@ -120,7 +120,8 @@ void SmcMixerSurface::ResetInteractionState() {
   for (int channel = 0; channel < kFaderCount; channel++) {
     if (soloMuted_[channel]) {
       soloMuted_[channel] = false;
-      if (player_ != nullptr) {
+      if (player_ != nullptr && player_->GetChannelMuteRevision(channel) ==
+                                    soloMuteRevision_[channel]) {
         player_->SetChannelMute(channel, false);
       }
     }
@@ -229,11 +230,15 @@ void SmcMixerSurface::ApplySoloState() {
       if (!player_->IsChannelMuted(channel)) {
         player_->SetChannelMute(channel, true);
         soloMuted_[channel] = true;
+        soloMuteRevision_[channel] = player_->GetChannelMuteRevision(channel);
       }
     } else if (soloMuted_[channel]) {
       // Un-soloing restores the channel; a manual mute in the meantime is
       // left as the user set it because it was already muted.
-      player_->SetChannelMute(channel, false);
+      if (player_->GetChannelMuteRevision(channel) ==
+          soloMuteRevision_[channel]) {
+        player_->SetChannelMute(channel, false);
+      }
       soloMuted_[channel] = false;
     }
   }
