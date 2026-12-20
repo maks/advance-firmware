@@ -21,6 +21,11 @@ int GetPlayerLastMidiChannel();
 int GetPlayerLastMidiInstrument();
 int GetPlayerLastMidiNote();
 int GetPlayerLastMidiInputSource();
+int GetPlayerApplyMidiChannelCcCallCount();
+int GetPlayerToggleMidiPauseCallCount();
+void SetPlayerMidiPausedForTest(bool paused);
+int GetPlayerLastMidiCc();
+int GetPlayerLastMidiCcValue();
 
 namespace {
 
@@ -122,6 +127,52 @@ TEST_CASE("MidiInDevice handles transport without an observer") {
   CHECK(GetPlayerStopCallCount() == 1);
 }
 
+TEST_CASE("MidiInDevice continue toggles pause while the player runs") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device;
+  REQUIRE(device.Start());
+
+  // Start playback first so the player is running.
+  MidiMessage start(MidiMessage::MIDI_START);
+  device.EmitMessage(start);
+  CHECK(GetPlayerSongStartButtonCallCount() == 1);
+
+  // Continue while running toggles pause instead of starting again.
+  MidiMessage cont(MidiMessage::MIDI_CONTINUE);
+  device.EmitMessage(cont);
+  CHECK(GetPlayerToggleMidiPauseCallCount() == 1);
+  CHECK(GetPlayerSongStartButtonCallCount() == 1);
+}
+
+TEST_CASE("MidiInDevice continue starts playback while stopped") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device;
+  REQUIRE(device.Start());
+
+  // The player is stopped, so Continue starts playback rather than toggling.
+  MidiMessage cont(MidiMessage::MIDI_CONTINUE);
+  device.EmitMessage(cont);
+  CHECK(GetPlayerSongStartButtonCallCount() == 1);
+  CHECK(GetPlayerToggleMidiPauseCallCount() == 0);
+}
+
+TEST_CASE("MidiInDevice continue resumes while a pause is held") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device;
+  REQUIRE(device.Start());
+
+  // Simulate a held pause: the player is stopped but a pause is remembered.
+  SetPlayerMidiPausedForTest(true);
+
+  MidiMessage cont(MidiMessage::MIDI_CONTINUE);
+  device.EmitMessage(cont);
+  CHECK(GetPlayerToggleMidiPauseCallCount() == 1);
+  CHECK(GetPlayerSongStartButtonCallCount() == 0);
+}
+
 TEST_CASE("MidiInDevice does not play notes while stopped") {
   ResetPlayerMidiInputTestState();
 
@@ -154,6 +205,30 @@ TEST_CASE("MidiInDevice stop releases notes owned by its input source") {
   CHECK(GetPlayerReleaseMidiInputSourceCallCount() == 1);
   CHECK(GetPlayerLastMidiInputSource() ==
         static_cast<int>(MidiInputSource::Usb));
+}
+
+TEST_CASE(
+    "MidiInDevice forwards control changes to the player channel handler") {
+  ResetPlayerMidiInputTestState();
+
+  TestMidiInDevice device(MidiInputSource::Usb);
+  REQUIRE(device.Start());
+
+  // CC 80 (channel mute toggle) on MIDI channel 3, i.e. 0-based index 2.
+  MidiMessage muteToggle(MidiMessage::MIDI_CONTROL_CHANGE | 2, 80, 127);
+  device.EmitMessage(muteToggle);
+
+  CHECK(GetPlayerApplyMidiChannelCcCallCount() == 1);
+  CHECK(GetPlayerLastMidiChannel() == 2);
+  CHECK(GetPlayerLastMidiCc() == 80);
+  CHECK(GetPlayerLastMidiCcValue() == 127);
+  CHECK(GetPlayerLastMidiInputSource() ==
+        static_cast<int>(MidiInputSource::Usb));
+
+  // Control changes are ignored while the device is stopped.
+  device.Stop();
+  device.EmitMessage(muteToggle);
+  CHECK(GetPlayerApplyMidiChannelCcCallCount() == 1);
 }
 
 TEST_CASE(

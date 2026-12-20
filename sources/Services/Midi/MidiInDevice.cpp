@@ -103,9 +103,12 @@ void MidiInDevice::onMidiContinue() {
   // Get the Player instance and start playback
   Player *player = Player::GetInstance();
   if (player) {
-    // Only start if the player is not already running
-    if (!player->IsRunning()) {
-      // Start playback on all channels (0-7) like the play button does
+    if (player->IsRunning() || player->IsMidiPaused()) {
+      // Running: Continue pauses (stops cleanly and remembers the row).
+      // Paused: Continue resumes playback at the remembered row.
+      player->ToggleMidiPause();
+    } else {
+      // Stopped: Continue starts playback on all channels (0-7).
       player->OnSongStartButton(0, 7, false, false);
     }
   }
