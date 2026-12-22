@@ -43,15 +43,68 @@ uint16_t scanKeys() {
   // TODO(stm): implement this
   //  return (~gpio_get_all() & 0x0001FF00) >> 8;
   uint16_t input = 0;
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |= (HAL_GPIO_ReadPin(INPUT_LEFT_GPIO_Port, INPUT_LEFT_Pin) ==
+            GPIO_PIN_RESET);
+#else
   input |= HAL_GPIO_ReadPin(INPUT_LEFT_GPIO_Port, INPUT_LEFT_Pin);
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |=
+      (HAL_GPIO_ReadPin(INPUT_DOWN_GPIO_Port, INPUT_DOWN_Pin) == GPIO_PIN_RESET)
+      << 1;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_DOWN_GPIO_Port, INPUT_DOWN_Pin) << 1;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |= (HAL_GPIO_ReadPin(INPUT_RIGHT_GPIO_Port, INPUT_RIGHT_Pin) ==
+            GPIO_PIN_RESET)
+           << 2;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_RIGHT_GPIO_Port, INPUT_RIGHT_Pin) << 2;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |=
+      (HAL_GPIO_ReadPin(INPUT_UP_GPIO_Port, INPUT_UP_Pin) == GPIO_PIN_RESET)
+      << 3;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_UP_GPIO_Port, INPUT_UP_Pin) << 3;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |=
+      (HAL_GPIO_ReadPin(INPUT_ALT_GPIO_Port, INPUT_ALT_Pin) == GPIO_PIN_RESET)
+      << 4;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_ALT_GPIO_Port, INPUT_ALT_Pin) << 4;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |=
+      (HAL_GPIO_ReadPin(INPUT_EDIT_GPIO_Port, INPUT_EDIT_Pin) == GPIO_PIN_RESET)
+      << 5;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_EDIT_GPIO_Port, INPUT_EDIT_Pin) << 5;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |= (HAL_GPIO_ReadPin(INPUT_ENTER_GPIO_Port, INPUT_ENTER_Pin) ==
+            GPIO_PIN_RESET)
+           << 6;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_ENTER_GPIO_Port, INPUT_ENTER_Pin) << 6;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |=
+      (HAL_GPIO_ReadPin(INPUT_NAV_GPIO_Port, INPUT_NAV_Pin) == GPIO_PIN_RESET)
+      << 7;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_NAV_GPIO_Port, INPUT_NAV_Pin) << 7;
+#endif
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  input |=
+      (HAL_GPIO_ReadPin(INPUT_PLAY_GPIO_Port, INPUT_PLAY_Pin) == GPIO_PIN_RESET)
+      << 8;
+#else
   input |= HAL_GPIO_ReadPin(INPUT_PLAY_GPIO_Port, INPUT_PLAY_Pin) << 8;
+#endif
 
   // Power button is active low on GPIOA, GPIO_PIN_2
   // Invert the reading so 1 means pressed (consistent with other buttons)

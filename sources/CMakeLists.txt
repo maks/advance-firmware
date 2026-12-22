@@ -16,6 +16,7 @@ option(ENABLE_LOGGING "Enable Trace logging" OFF)
 option(ENABLE_PROFILING "Enable profiling" OFF)
 option(WASM "Build for WebAssembly (browser)" OFF)
 option(ENABLE_SD_SAMPLER_TEST_SELECTION "Show SD Sampler in Advance qualification builds" OFF)
+option(DIY_ACTIVE_LOW_KEYPAD "Use active-low keypad inputs on DIY Advance kits" OFF)
 
 if(WASM)
   project(picoTrackerWasm LANGUAGES C CXX)
@@ -45,6 +46,9 @@ message("picoTracker Advance Build")
 add_definitions(-DADV)
 if(ENABLE_SD_SAMPLER_TEST_SELECTION)
   add_compile_definitions(ENABLE_SD_SAMPLER_TEST_SELECTION)
+endif()
+if(DIY_ACTIVE_LOW_KEYPAD)
+  add_compile_definitions(DIY_ACTIVE_LOW_KEYPAD)
 endif()
   
 # Enable basic control REPL over serial port on non-Release ADV builds.

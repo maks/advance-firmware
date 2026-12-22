@@ -122,7 +122,11 @@ void MX_GPIO_Init(void) {
   GPIO_InitStruct.Pin =
       INPUT_LEFT_Pin | INPUT_RIGHT_Pin | INPUT_UP_Pin | INPUT_ALT_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+#else
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+#endif
   HAL_GPIO_Init(GPIOD, &GPIO_InitStruct);
 
   /*Configure GPIO pins : INPUT_DOWN_Pin INPUT_EDIT_Pin INPUT_ENTER_Pin
@@ -130,7 +134,11 @@ void MX_GPIO_Init(void) {
   GPIO_InitStruct.Pin = INPUT_DOWN_Pin | INPUT_EDIT_Pin | INPUT_ENTER_Pin |
                         INPUT_NAV_Pin | INPUT_PLAY_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+#ifdef DIY_ACTIVE_LOW_KEYPAD
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+#else
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+#endif
   HAL_GPIO_Init(GPIOG, &GPIO_InitStruct);
 
   /*Configure GPIO pin : PA10 */
