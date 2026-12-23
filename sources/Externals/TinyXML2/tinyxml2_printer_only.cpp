@@ -683,7 +683,7 @@ bool XMLUtil::ToUnsigned64(const char *str, uint64_t *value) {
 XMLPrinter::XMLPrinter(FILE *file, bool compact, int depth)
     : _elementJustOpened(false), _stack(), _firstElement(true), _fp(file),
       _depth(depth), _textDepth(-1), _processEntities(true),
-      _compactMode(compact), _buffer() {
+      _compactMode(compact), _writeFailed(false), _buffer() {
   for (int i = 0; i < ENTITY_RANGE; ++i) {
     _entityFlag[i] = false;
     _restrictedEntityFlag[i] = false;
@@ -702,27 +702,51 @@ XMLPrinter::XMLPrinter(FILE *file, bool compact, int depth)
 }
 
 void XMLPrinter::Print(const char *format, ...) {
+  if (_writeFailed) {
+    return;
+  }
   va_list va;
   va_start(va, format);
+  int result = -1;
 
   if (_fp) {
-    vfprintf(_fp, format, va);
+    result = vfprintf(_fp, format, va);
   } else {
     const int len = TIXML_VSCPRINTF(format, va);
+    result = len;
     // Close out and re-start the va-args
     va_end(va);
     TIXMLASSERT(len >= 0);
     va_start(va, format);
-    TIXMLASSERT(_buffer.Size() > 0 && _buffer[_buffer.Size() - 1] == 0);
-    char *p = _buffer.PushArr(len) - 1; // back up over the null terminator.
-    TIXML_VSNPRINTF(p, len + 1, format, va);
+    if (len >= 0) {
+      TIXMLASSERT(_buffer.Size() > 0 && _buffer[_buffer.Size() - 1] == 0);
+      char *p = _buffer.PushArr(len) - 1; // back up over the null terminator.
+      TIXML_VSNPRINTF(p, len + 1, format, va);
+    }
+  }
+  if (result < 0) {
+    _writeFailed = true;
   }
   va_end(va);
 }
 
 void XMLPrinter::Write(const char *data, size_t size) {
+  if (_writeFailed) {
+    return;
+  }
   if (_fp) {
-    fwrite(data, sizeof(char), size, _fp);
+    size_t offset = 0;
+    while (offset < size) {
+      const size_t remaining = size - offset;
+      const size_t chunk = remaining > 0x7fffffffU ? 0x7fffffffU : remaining;
+      const int32_t written =
+          _fp->Write(data + offset, 1, static_cast<int32_t>(chunk));
+      if (written < 0 || static_cast<size_t>(written) != chunk) {
+        _writeFailed = true;
+        break;
+      }
+      offset += chunk;
+    }
   } else {
     char *p = _buffer.PushArr(static_cast<int>(size)) -
               1; // back up over the null terminator.
@@ -732,8 +756,13 @@ void XMLPrinter::Write(const char *data, size_t size) {
 }
 
 void XMLPrinter::Putc(char ch) {
+  if (_writeFailed) {
+    return;
+  }
   if (_fp) {
-    fputc(ch, _fp);
+    if (_fp->Write(&ch, 1, 1) != 1) {
+      _writeFailed = true;
+    }
   } else {
     char *p =
         _buffer.PushArr(sizeof(char)) - 1; // back up over the null terminator.

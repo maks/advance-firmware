@@ -21,6 +21,7 @@
 #include "Persistent.h"
 #include "System/Console/Trace.h"
 #include "System/Console/nanoprintf.h"
+#include "System/FileSystem/CheckedFile.h"
 #include "System/FileSystem/FileSystem.h"
 #include "System/FileSystem/PathUtils.h"
 #include "System/io/Status.h"
@@ -52,6 +53,14 @@ PersistencyFileEntries &GetPersistencyFileEntries() {
     entries = new (persistencyFileEntriesBuffer) PersistencyFileEntries();
   }
   return *entries;
+}
+
+bool ValidProjectName(const char *projectName) {
+  return projectName != nullptr && projectName[0] != '\0' &&
+         std::strcmp(projectName, ".") != 0 &&
+         std::strcmp(projectName, "..") != 0 &&
+         std::strpbrk(projectName, "/\\:") == nullptr &&
+         std::strlen(projectName) <= MAX_PROJECT_NAME_LENGTH;
 }
 
 #undef PERSISTENCY_FILE_ENTRIES_ATTRIBUTES
@@ -109,6 +118,9 @@ bool PersistencyService::PurgeUnnamedProject() {
 };
 
 bool PersistencyService::DeleteProject(const char *projectName) {
+  if (!ValidProjectName(projectName)) {
+    return false;
+  }
   auto fs = FileSystem::GetInstance();
   FileSystemPath::PathString projectPath;
 
@@ -210,12 +222,18 @@ bool PersistencyService::DeleteDirectoryTree_(const char *directoryPath,
 
 PersistencyResult
 PersistencyService::CreateProjectDirs_(const char *projectName) {
+  if (!ValidProjectName(projectName)) {
+    return PERSIST_ERROR;
+  }
   auto fs = FileSystem::GetInstance();
 
   // create samples sub dir as well as project dir containing it
   etl::vector<const char *, 3> segments = {PROJECTS_DIR, projectName,
                                            PROJECT_SAMPLES_DIR};
   CreatePath(pathBufferA, segments);
+  if (pathBufferA.is_truncated()) {
+    return PERSIST_ERROR;
+  }
 
   auto result = fs->makeDir(pathBufferA.c_str(), true);
   Trace::Log("PERSISTENCYSERVICE", "created samples subdir: %s [%b]",
@@ -343,44 +361,63 @@ PersistencyService::AutoSaveProjectData(const char *projectName) {
 
 PersistencyResult PersistencyService::SaveProjectData(const char *projectName,
                                                       bool autosave) {
+  if (!ValidProjectName(projectName)) {
+    return PERSIST_ERROR;
+  }
 
   const char *filename = autosave ? AUTO_SAVE_FILENAME : PROJECT_DATA_FILE;
 
   etl::vector<const char *, 3> segments = {PROJECTS_DIR, projectName, filename};
   CreatePath(pathBufferA, segments);
-
-  auto fs = FileSystem::GetInstance();
-  auto fp = fs->Open(pathBufferA.c_str(), "w");
-  if (!fp) {
-    Trace::Error("PERSISTENCYSERVICE: Could not open file for writing: %s",
-                 pathBufferA.c_str());
+  if (pathBufferA.is_truncated()) {
     return PERSIST_ERROR;
   }
-  Trace::Log("PERSISTENCYSERVICE", "Opened Proj File: %s", pathBufferA.c_str());
-  tinyxml2::XMLPrinter printer(fp.get());
 
-  printer.OpenElement("PICOTRACKER");
-
-  // Loop on all registered persistable subservices
-  for (auto *sub : SubServices()) {
-    auto *currentItem = static_cast<Persistent *>(static_cast<void *>(sub));
-    currentItem->Save(&printer);
+  auto fs = FileSystem::GetInstance();
+  CheckedFile::PathString destination(pathBufferA.c_str());
+  CheckedFile::PathString temporary;
+  CheckedFile::PathString backup;
+  if (fs == nullptr || !CheckedFile::MakeReplacementPaths(
+                           fs, destination.c_str(), temporary, backup)) {
+    return PERSIST_ERROR;
   }
 
-  printer.CloseElement();
+  auto fp = fs->Open(temporary.c_str(), "w");
+  if (!fp) {
+    Trace::Error("PERSISTENCYSERVICE: Could not open file for writing: %s",
+                 temporary.c_str());
+    return PERSIST_ERROR;
+  }
+  Trace::Log("PERSISTENCYSERVICE", "Opened Proj File: %s", temporary.c_str());
+  bool serializationOk = false;
+  {
+    tinyxml2::XMLPrinter printer(fp.get());
+    printer.OpenElement("PICOTRACKER");
 
-  // if we are doing an explicit save (ie nto a autosave), then we need to
-  // delete the existing autosave file so that this explicit save will be loaded
-  // in case subsequent autosave has changes the user doesn't want to keep
-  if (!autosave) {
-    if (!ClearAutosave(projectName)) {
-      Trace::Log("PERSISTENCYSERVICE", "Error Deleting Autosave File: %s",
-                 pathBufferA.c_str());
-      // the autosave file may not have been created yet, eg. if this is a new
-      // project or a project beign "saved as" so just keep going
+    // Loop on all registered persistable subservices
+    for (auto *sub : SubServices()) {
+      auto *currentItem = static_cast<Persistent *>(static_cast<void *>(sub));
+      currentItem->Save(&printer);
     }
-    Trace::Log("PERSISTENCYSERVICE", "Deleted Autosave File: %s",
-               pathBufferA.c_str());
+    printer.CloseElement();
+    serializationOk = !printer.HadError();
+  }
+  if (!serializationOk) {
+    (void)fp.Finalize();
+    return PERSIST_ERROR;
+  }
+
+  if (!CheckedFile::FinalizeAndReplace(fs, fp, temporary, destination,
+                                       backup)) {
+    return PERSIST_ERROR;
+  }
+
+  // Clear the prior autosave only after the explicit save is installed and
+  // verified. A stale autosave must not silently win the next automatic load.
+  if (!autosave && !ClearAutosave(projectName)) {
+    Trace::Error("PERSISTENCYSERVICE: Error deleting autosave for %s",
+                 projectName);
+    return PERSIST_ERROR;
   }
 
   return PERSIST_SAVED;
@@ -388,6 +425,9 @@ PersistencyResult PersistencyService::SaveProjectData(const char *projectName,
 
 // return true if existing proj with the given name already exists
 bool PersistencyService::Exists(const char *projectName) {
+  if (!ValidProjectName(projectName)) {
+    return false;
+  }
   etl::string<128> projectFilePath(PROJECTS_DIR);
   projectFilePath.append("/");
   projectFilePath.append(projectName);
@@ -396,26 +436,48 @@ bool PersistencyService::Exists(const char *projectName) {
   return fs->exists(projectFilePath.c_str());
 }
 
-PersistencyResult PersistencyService::Load(const char *projectName) {
-  // first check if autosave exists
+PersistencyResult PersistencyService::Load(const char *projectName,
+                                           const char *filename) {
+  if (!ValidProjectName(projectName)) {
+    return PERSIST_LOAD_FAILED;
+  }
   etl::string<128> autoSavePath(PROJECTS_DIR);
   autoSavePath.append("/");
   autoSavePath.append(projectName);
   autoSavePath.append("/");
   autoSavePath.append(AUTO_SAVE_FILENAME);
 
-  auto fs = FileSystem::GetInstance();
-  bool useAutosave = (fs->exists(autoSavePath.c_str()));
+  etl::string<128> explicitPath(PROJECTS_DIR);
+  explicitPath.append("/");
+  explicitPath.append(projectName);
+  explicitPath.append("/");
+  explicitPath.append(PROJECT_DATA_FILE);
 
+  auto fs = FileSystem::GetInstance();
+  if (fs == nullptr ||
+      CheckedFile::HasReplacementSidecars(fs, explicitPath.c_str()) ||
+      CheckedFile::HasReplacementSidecars(fs, autoSavePath.c_str())) {
+    Trace::Error("PERSISTENCYSERVICE: Replacement candidates require recovery");
+    return PERSIST_LOAD_FAILED;
+  }
+
+  const char *selectedFilename = filename;
+  if (selectedFilename == nullptr) {
+    selectedFilename = fs->exists(autoSavePath.c_str()) ? AUTO_SAVE_FILENAME
+                                                        : PROJECT_DATA_FILE;
+  } else if (std::strcmp(selectedFilename, PROJECT_DATA_FILE) != 0 &&
+             std::strcmp(selectedFilename, AUTO_SAVE_FILENAME) != 0) {
+    return PERSIST_LOAD_FAILED;
+  }
+  const bool useAutosave =
+      std::strcmp(selectedFilename, AUTO_SAVE_FILENAME) == 0;
   Trace::Log("PERSISTENCYSERVICE", "using autosave: %b", useAutosave);
-  // if autosave exists, then we load it instead of the normal project file
-  const char *filename = useAutosave ? AUTO_SAVE_FILENAME : PROJECT_DATA_FILE;
 
   etl::string<128> projectFilePath(PROJECTS_DIR);
   projectFilePath.append("/");
   projectFilePath.append(projectName);
   projectFilePath.append("/");
-  projectFilePath.append(filename);
+  projectFilePath.append(selectedFilename);
 
   PersistencyDocument doc;
   if (!doc.Load(projectFilePath.c_str()))
@@ -444,28 +506,150 @@ PersistencyResult PersistencyService::Load(const char *projectName) {
   return PERSIST_LOADED;
 };
 
+bool PersistencyService::ValidateProject(const char *projectName,
+                                         const char *filename) {
+  if (!ValidProjectName(projectName)) {
+    return false;
+  }
+
+  FileSystemPath::PathString autoSavePath(PROJECTS_DIR);
+  autoSavePath.append("/");
+  autoSavePath.append(projectName);
+  autoSavePath.append("/");
+  autoSavePath.append(AUTO_SAVE_FILENAME);
+
+  FileSystemPath::PathString explicitPath(PROJECTS_DIR);
+  explicitPath.append("/");
+  explicitPath.append(projectName);
+  explicitPath.append("/");
+  explicitPath.append(PROJECT_DATA_FILE);
+
+  auto fs = FileSystem::GetInstance();
+  if (fs == nullptr ||
+      CheckedFile::HasReplacementSidecars(fs, explicitPath.c_str()) ||
+      CheckedFile::HasReplacementSidecars(fs, autoSavePath.c_str())) {
+    return false;
+  }
+
+  const char *selectedFilename = filename;
+  if (selectedFilename == nullptr) {
+    selectedFilename = fs->exists(autoSavePath.c_str()) ? AUTO_SAVE_FILENAME
+                                                        : PROJECT_DATA_FILE;
+  } else if (std::strcmp(selectedFilename, PROJECT_DATA_FILE) != 0 &&
+             std::strcmp(selectedFilename, AUTO_SAVE_FILENAME) != 0) {
+    return false;
+  }
+  FileSystemPath::PathString projectFilePath(PROJECTS_DIR);
+  projectFilePath.append("/");
+  projectFilePath.append(projectName);
+  projectFilePath.append("/");
+  projectFilePath.append(selectedFilename);
+
+  PersistencyDocument doc;
+  if (!doc.Load(projectFilePath.c_str()) || !doc.FirstChild() ||
+      std::strcmp(doc.ElemName(), "PICOTRACKER") != 0 || doc.HadError()) {
+    return false;
+  }
+  return true;
+}
+
+bool PersistencyService::HasRecoveryMetadata() {
+  auto fs = FileSystem::GetInstance();
+  if (fs == nullptr) {
+    return true;
+  }
+
+  const auto checkSidecars = [&](const char *path) {
+    const bool found = CheckedFile::HasReplacementSidecars(fs, path);
+    if (found) {
+      Trace::Log("PERSISTENCYSERVICE", "Recovery candidate: %s", path);
+    }
+    return found;
+  };
+
+  constexpr char configPath[] = "/.config.xml";
+  if (checkSidecars(PROJECT_STATE_FILE) || checkSidecars(configPath)) {
+    return true;
+  }
+
+  auto &entries = GetPersistencyFileEntries();
+  entries.clear();
+  if (!fs->ListDirectory("/", &entries, "", false, true)) {
+    // An unreadable root is not evidence that recovery is unnecessary.
+    return true;
+  }
+
+  bool projectsPresent = false;
+  for (const auto &entry : entries) {
+    if (entry.type == PFT_DIR && entry.name == "projects") {
+      projectsPresent = true;
+      break;
+    }
+  }
+  if (!projectsPresent) {
+    return false;
+  }
+
+  entries.clear();
+  if (!fs->ListDirectory(PROJECTS_DIR, &entries, "", false, true)) {
+    return true;
+  }
+  for (const auto &entry : entries) {
+    if (entry.type != PFT_DIR) {
+      continue;
+    }
+
+    FileSystemPath::PathString projectPath;
+    if (!FileSystemPath::JoinPath(PROJECTS_DIR, entry.name.c_str(),
+                                  projectPath)) {
+      return true;
+    }
+    for (const char *filename : {PROJECT_DATA_FILE, AUTO_SAVE_FILENAME}) {
+      FileSystemPath::PathString path(projectPath);
+      path.append("/");
+      path.append(filename);
+      if (path.is_truncated() || checkSidecars(path.c_str())) {
+        if (path.is_truncated()) {
+          Trace::Error("PERSISTENCYSERVICE: Recovery path truncated");
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 PersistencyResult
 PersistencyService::LoadCurrentProjectName(char *projectName) {
   auto fs = FileSystem::GetInstance();
+  if (projectName == nullptr || fs == nullptr ||
+      CheckedFile::HasReplacementSidecars(fs, PROJECT_STATE_FILE)) {
+    return PERSIST_LOAD_FAILED;
+  }
   if (fs->exists(PROJECT_STATE_FILE)) {
     auto current = fs->Open(PROJECT_STATE_FILE, "r");
     if (!current) {
       Trace::Error("PERSISTENCYSERVICE: Could not open project state file");
       return PERSIST_LOAD_FAILED;
     }
-    int len = current->Read(projectName, MAX_PROJECT_NAME_LENGTH);
+    const int len = current->Read(projectName, MAX_PROJECT_NAME_LENGTH);
+    const bool finalized = current.Finalize();
+    if (len <= 0 || len > MAX_PROJECT_NAME_LENGTH || !finalized) {
+      Trace::Error("PERSISTENCYSERVICE: Invalid project state file");
+      return PERSIST_LOAD_FAILED;
+    }
     projectName[len] = '\0';
     Trace::Log("APPLICATION", "read [%d] load proj name: %s", len, projectName);
     if (Exists(projectName)) {
       return PERSIST_LOADED;
-    } else {
-      Trace::Log("APPLICATION",
-                 "Project '%s' not found, loading untitled project",
-                 projectName);
-      fs->DeleteFile(PROJECT_STATE_FILE);
-      strcpy(projectName, UNNAMED_PROJECT_NAME);
-      return PERSIST_LOADED;
     }
+
+    Trace::Log(
+        "APPLICATION",
+        "Project '%s' not found, loading untitled project; state preserved",
+        projectName);
+    strcpy(projectName, UNNAMED_PROJECT_NAME);
+    return PERSIST_LOADED;
   } else {
     return PERSIST_LOAD_FAILED;
   }
@@ -474,12 +658,20 @@ PersistencyService::LoadCurrentProjectName(char *projectName) {
 PersistencyResult
 PersistencyService::SaveProjectState(const char *projectName) {
   auto fs = FileSystem::GetInstance();
-  auto current = fs->Open(PROJECT_STATE_FILE, "w");
-  if (!current) {
+  if (fs == nullptr || !ValidProjectName(projectName)) {
     return PERSIST_ERROR;
   }
-  current->Write(projectName, 1, strlen(projectName));
-  return PERSIST_SAVED;
+  CheckedFile::PathString destination(PROJECT_STATE_FILE);
+  CheckedFile::PathString temporary;
+  CheckedFile::PathString backup;
+  if (!CheckedFile::MakeReplacementPaths(fs, destination.c_str(), temporary,
+                                         backup)) {
+    return PERSIST_ERROR;
+  }
+  return CheckedFile::WriteAndReplace(fs, temporary, destination, backup,
+                                      projectName, std::strlen(projectName))
+             ? PERSIST_SAVED
+             : PERSIST_ERROR;
 }
 
 void PersistencyService::CreatePath(
@@ -496,13 +688,16 @@ void PersistencyService::CreatePath(
 }
 
 bool PersistencyService::ClearAutosave(const char *projectName) {
+  if (!ValidProjectName(projectName)) {
+    return false;
+  }
   auto fs = FileSystem::GetInstance();
   etl::vector<const char *, 3> segments = {PROJECTS_DIR, projectName,
                                            AUTO_SAVE_FILENAME};
   CreatePath(pathBufferA, segments);
-  // TODO: check if file exists before deleting and only return false if it does
-  // exist and deleting fails but this can only be done once Open() return
-  // values are improved and we can implement a Exists() function on top of it
+  if (!fs->exists(pathBufferA.c_str())) {
+    return true;
+  }
   return fs->DeleteFile(pathBufferA.c_str());
 }
 

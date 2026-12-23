@@ -13,6 +13,7 @@
 #include "SerialDebugUI.h"
 #include "../system/advSystem.h"
 #include "Adapters/adv/audio/record.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "Application/Model/Config.h"
 #include "System/FileSystem/FileSystem.h"
 #include "System/FileSystem/I_File.h"
@@ -272,6 +273,7 @@ void SerialDebugUI::rmdir(const char *path) {
 
 void SerialDebugUI::shutdown() {
   Trace::Log("SERIALDEBUGUI", "shutting down");
+  AdvSdAccessCriticalShutdown();
   System::GetInstance()->PowerDown();
 }
 

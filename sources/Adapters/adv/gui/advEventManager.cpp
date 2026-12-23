@@ -18,6 +18,7 @@
 #include "Adapters/adv/system/charger.h"
 #include "Adapters/adv/system/critical_error_message.h"
 #include "Adapters/adv/system/input.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "Adapters/adv/usb/usb_utils.h"
 #include "Application/Application.h"
 #include "Application/Model/Config.h"
@@ -508,7 +509,7 @@ void timerHandler(TimerHandle_t xTimer) {
 
 uint32_t readFromUSBCDC(char *buf, uint32_t len) {
   uint32_t count = 0;
-  if (tud_inited() && tud_cdc_available()) {
+  if (tud_inited() && AdvUsbMscPersonality() == 0 && tud_cdc_available()) {
     count = tud_cdc_read(buf, len);
   }
   return count;
@@ -662,7 +663,8 @@ void advEventManager::ProcessSerialInputEvent(void *) {
     serialDebugUI_.readSerialIn(inBuffer, INPUT_BUFFER_SIZE);
 #endif
 
-    bool newRemoteUIConnected = tud_cdc_connected();
+    bool newRemoteUIConnected =
+        tud_inited() && AdvUsbMscPersonality() == 0 && tud_cdc_connected();
     if (newRemoteUIConnected && !remoteUIConnected) {
       Event ev(REDRAW);
       xQueueSend(eventQueue, &ev, 0);

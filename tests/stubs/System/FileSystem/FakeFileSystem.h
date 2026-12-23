@@ -23,7 +23,12 @@ enum class FakeFileSystemOperationType {
   Exists,
   MakeDir,
   CopyFile,
-  MoveFile
+  MoveFile,
+  Write,
+  ShortWrite,
+  Sync,
+  WritableSync,
+  Close
 };
 
 struct FakeFileSystemOperation {
@@ -65,6 +70,9 @@ public:
   void SetAllowLegacyCwdResolution(bool allow);
   void SetFreeSpaceBytes(uint64_t bytes);
   void FailNext(FakeFileSystemOperationType type);
+  void FailNextWritableSync() {
+    FailNext(FakeFileSystemOperationType::WritableSync);
+  }
   void ClearOperationLog();
 
   const std::vector<FakeFileSystemOperation> &operationLog() const;

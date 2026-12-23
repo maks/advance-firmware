@@ -12,6 +12,7 @@
  */
 
 #include "advUSBMidiInDevice.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "Adapters/adv/usb/usb_utils.h"
 #include "System/Console/Trace.h"
 #include "tusb.h"
@@ -47,7 +48,7 @@ void advUSBMidiInDevice::Stop() {
 }
 
 void advUSBMidiInDevice::poll() {
-  if (tuh_inited()) {
+  if (tuh_inited() || !tud_inited() || AdvUsbMscPersonality() != 0) {
     return;
   }
 

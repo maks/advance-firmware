@@ -41,7 +41,13 @@ public:
   PersistencyService();
   PersistencyResult Save(const char *projectName, const char *oldProjectName,
                          bool saveAs);
-  PersistencyResult Load(const char *projectName);
+  // When filename is null, preserve the normal autosave-first behavior.
+  // Reconciliation passes an explicit filename to avoid silently choosing a
+  // different version after a host session.
+  PersistencyResult Load(const char *projectName,
+                         const char *filename = nullptr);
+  bool ValidateProject(const char *projectName, const char *filename = nullptr);
+  static bool HasRecoveryMetadata();
   PersistencyResult LoadCurrentProjectName(char *projectName);
   PersistencyResult SaveProjectState(const char *projectName);
   PersistencyResult CreateProject();

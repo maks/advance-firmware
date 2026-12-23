@@ -14,6 +14,9 @@
 #ifndef _APP_WINDOW_H_
 #define _APP_WINDOW_H_
 
+#if defined(ADV)
+#include "Application/Persistency/ProjectReconciliation.h"
+#endif
 #include "Application/Player/SelectionResampleRequest.h"
 #include "Application/ScreenConstants.h"
 #include "Application/Views/BaseClasses/View.h"
@@ -43,7 +46,8 @@ public:
 
   enum LoadProjectResult { LOAD_FAILED = -1, LOAD_OK = 0 };
 
-  LoadProjectResult LoadProject(const char *name);
+  LoadProjectResult LoadProject(const char *name,
+                                const char *filename = nullptr);
   void CloseProject();
 
   using GUIWindow::Clear;
@@ -79,9 +83,15 @@ public:
 
   void SetDirty();
   void SetMixerViewDirty();
-  void PowerDown();
+  void PowerDown(bool critical = false);
   void UpdateColorsFromConfig();
   void SetSdCardPresent(bool present);
+#if defined(ADV)
+  bool PrepareForUsbDiskAccess();
+  void CancelUsbDiskPreparation();
+  void ReconcileUsbDiskAfterReturn();
+  bool CompleteUsbDiskReconciliation(const char *projectName);
+#endif
   bool GetSongSelectionRect(GUIRect &selectionRect) const;
   bool
   BuildSongSelectionRenderRequest(SelectionResampleRequest &request,
@@ -95,7 +105,7 @@ protected: // GUIWindow implementation
   virtual void onUpdate(bool redraw);
   virtual void LayoutChildren();
   virtual void Flush();
-  virtual void Redraw(){};
+  virtual void Redraw() {};
   virtual void AnimationUpdate();
 
   // override draw string to avoid going too far off
@@ -177,6 +187,16 @@ private:
   static GUIColor reserved4Color_;
 
   ColorDefinition colorIndex_;
+
+#if defined(ADV)
+  ProjectReconciliation::ProjectSnapshot usbDiskSnapshot_{};
+  etl::string<MAX_PROJECT_NAME_LENGTH> usbDiskProjectName_;
+  uint32_t usbDiskCardGeneration_ = 0;
+  bool usbDiskSnapshotValid_ = false;
+  bool usbDiskCachesInvalidated_ = false;
+  bool usbDiskReconciliationLoad_ = false;
+  bool usbDiskReconciliationPromptShown_ = false;
+#endif
 
   bool loadProject_ = false;
   bool awaitingProjectLoadAck_ = false;

@@ -25,9 +25,21 @@ Application *Application::instance_ = NULL;
 Application::Application() {}
 
 bool Application::Init(GUICreateWindowParams &params) {
+#if defined(ADV)
+  bool recoveryRequired = PersistencyService::HasRecoveryMetadata();
+#else
+  bool recoveryRequired = false;
+#endif
+  Config::SetStartupRecoveryRequired(recoveryRequired);
   PersistencyService::GetInstance();
+  // Config must be constructed before any project fallback can write state.
+  // Its constructor also fails closed for an unreadable existing config.
+  (void)Config::GetInstance();
+  recoveryRequired = Config::StartupRecoveryRequired();
 
-  ensurePTDirsExist();
+  if (!recoveryRequired) {
+    ensurePTDirsExist();
+  }
 
   char projectName[MAX_PROJECT_NAME_LENGTH + 1];
   initProject(projectName);
@@ -55,6 +67,13 @@ bool Application::Init(GUICreateWindowParams &params) {
 // will put the current project name into the passed in char buffer projectName
 // will return true if a new project was created (vs loading prev open project)
 bool Application::initProject(char *projectName) {
+
+  if (Config::StartupRecoveryRequired()) {
+    // Do not delete state, create directories, or fall back to a new project
+    // while replacement candidates still need an explicit recovery choice.
+    strcpy(projectName, UNNAMED_PROJECT_NAME);
+    return false;
+  }
 
   if (forceLoadUntitledProject) {
     Trace::Log("APPLICATION", "Force loading untitled project");

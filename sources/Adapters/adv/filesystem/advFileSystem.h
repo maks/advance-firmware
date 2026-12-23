@@ -25,9 +25,19 @@
 extern FATFS SDFatFS;
 extern char SDPath[4]; /* SD logical drive path */
 
+// Mount and unmount are kept in one checked path so boot and hot insertion
+// cannot report a card ready before FatFs has validated its root directory.
+bool MountSdCard();
+bool ReinitializeSdCard();
+void UnmountSdCard();
+bool IsSdCardMounted();
+FRESULT GetSdCardMountResult();
+void InvalidateLocalFiles();
+
 class PI_File : public I_File {
 public:
-  PI_File(FIL file);
+  PI_File(FIL file, bool writable = false,
+          uint32_t reconciliationGeneration = 0);
   ~PI_File();
   int Read(void *ptr, int size) override;
   int GetC() override;
@@ -39,6 +49,7 @@ public:
   bool Close() override;
   int Error() override;
   bool Sync() override;
+  bool Finalize() override;
   void Dispose() override;
 
 private:
@@ -46,12 +57,22 @@ private:
   // isOpen_ needed as a safeguard because we still use the legacy explicit
   // close from TinyXML
   bool isOpen_;
+  bool writable_;
+  bool writeFailed_;
+  bool closeFailed_;
+  bool finalizationFailed_;
+  uint32_t reconciliationGeneration_;
+  FRESULT operationError_;
+  PI_File *nextActive_;
+
+  void UnlinkActive();
+  friend void InvalidateLocalFiles();
 };
 
 class advFileSystem : public FileSystem {
 public:
   advFileSystem(); // OK
-  virtual ~advFileSystem(){};
+  virtual ~advFileSystem() {};
   virtual FileHandle Open(const char *name, const char *mode) override;
   virtual bool ListDirectory(const char *absoluteDir,
                              etl::ivector<FileSystemEntry> *entries,

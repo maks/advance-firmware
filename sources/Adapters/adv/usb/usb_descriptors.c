@@ -23,6 +23,7 @@
  *
  */
 #include "Adapters/adv/usb/usb_audio_handoff.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "serial.h"
 #include "tusb.h"
 
@@ -38,6 +39,10 @@
  */
 #define _PID_MAP(itf, n) ((CFG_TUD_##itf) << (n))
 #define USB_PID 0x6192
+// Keep the allocated Advance identity for the initial MSC implementation.
+// A companion production PID still needs to be allocated before release;
+// do not take an adjacent PID belonging to another project.
+#define USB_PID_MSC USB_PID
 
 // UAC2 source topology: internal stereo master mix to the USB streaming
 // terminal, driven by a fixed 44.1 kHz clock.
@@ -78,36 +83,35 @@
 //--------------------------------------------------------------------+
 // Device Descriptors
 //--------------------------------------------------------------------+
-tusb_desc_device_t const desc_device = {
-    .bLength = sizeof(tusb_desc_device_t),
-    .bDescriptorType = TUSB_DESC_DEVICE,
-    .bcdUSB = USB_BCD,
+#define ADV_DEVICE_DESCRIPTOR(_pid, _bcd, _class, _subclass, _protocol)         \
+  {                                                                            \
+    .bLength = sizeof(tusb_desc_device_t),                                     \
+    .bDescriptorType = TUSB_DESC_DEVICE,                                       \
+    .bcdUSB = USB_BCD,                                                         \
+    .bDeviceClass = (_class),                                                  \
+    .bDeviceSubClass = (_subclass),                                            \
+    .bDeviceProtocol = (_protocol),                                            \
+    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,                                 \
+    .idVendor = USB_VID,                                                       \
+    .idProduct = (_pid),                                                       \
+    .bcdDevice = (_bcd),                                                       \
+    .iManufacturer = 0x01,                                                     \
+    .iProduct = 0x02,                                                          \
+    .iSerialNumber = 0x03,                                                     \
+    .bNumConfigurations = 0x01                                                 \
+  }
 
-    // Use Interface Association Descriptor (IAD) for CDC
-    // As required by USB Specs IAD's subclass must be common class (2) and
-    // protocol must be IAD (1)
+tusb_desc_device_t const desc_device =
+    ADV_DEVICE_DESCRIPTOR(USB_PID, 0x0100, TUSB_CLASS_MISC,
+                          MISC_SUBCLASS_COMMON, MISC_PROTOCOL_IAD);
+tusb_desc_device_t const desc_device_msc =
+    ADV_DEVICE_DESCRIPTOR(USB_PID_MSC, 0x0101, 0, 0, 0);
 
-    .bDeviceClass = TUSB_CLASS_MISC,
-    .bDeviceSubClass = MISC_SUBCLASS_COMMON,
-    .bDeviceProtocol = MISC_PROTOCOL_IAD,
-
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,
-
-    .idVendor = USB_VID,
-    .idProduct = USB_PID,
-    .bcdDevice = 0x0100,
-
-    .iManufacturer = 0x01,
-    .iProduct = 0x02,
-    .iSerialNumber = 0x03,
-
-    .bNumConfigurations = 0x01
-
-};
 // Invoked when received GET DEVICE DESCRIPTOR
 // Application return pointer to descriptor
 uint8_t const *tud_descriptor_device_cb(void) {
-  return (uint8_t const *)&desc_device;
+  return AdvUsbMscPersonality() != 0 ? (uint8_t const *)&desc_device_msc
+                                     : (uint8_t const *)&desc_device;
 }
 //--------------------------------------------------------------------+
 // Configuration Descriptor
@@ -174,11 +178,46 @@ uint8_t const desc_hs_configuration[] = {
     TUD_MIDI_DESCRIPTOR(ITF_NUM_MIDI, 0, EPNUM_MIDI, 0x80 | EPNUM_MIDI, 512),
     TUD_AUDIO_MASTER_DESCRIPTOR(ITF_NUM_AUDIO_CONTROL, 5, EPNUM_AUDIO_IN, 24)};
 #endif
+
+#define MSC_ITF_NUM 0
+#define EPNUM_MSC_OUT 0x05
+#define EPNUM_MSC_IN 0x85
+#define MSC_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_MSC_DESC_LEN)
+
+uint8_t const desc_msc_fs_configuration[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, MSC_CONFIG_TOTAL_LEN,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_MSC_DESCRIPTOR(MSC_ITF_NUM, 0, EPNUM_MSC_OUT, EPNUM_MSC_IN, 64)};
+
+#if TUD_OPT_HIGH_SPEED
+uint8_t const desc_msc_hs_configuration[] = {
+    TUD_CONFIG_DESCRIPTOR(1, 1, 0, MSC_CONFIG_TOTAL_LEN,
+                          TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
+    TUD_MSC_DESCRIPTOR(MSC_ITF_NUM, 0, EPNUM_MSC_OUT, EPNUM_MSC_IN, 512)};
+#endif
+
+_Static_assert(MSC_CONFIG_TOTAL_LEN == sizeof(desc_msc_fs_configuration),
+               "MSC full-speed configuration length mismatch");
+#if TUD_OPT_HIGH_SPEED
+_Static_assert(MSC_CONFIG_TOTAL_LEN == sizeof(desc_msc_hs_configuration),
+               "MSC high-speed configuration length mismatch");
+#endif
+_Static_assert(CFG_TUD_MSC_EP_BUFSIZE % 512 == 0,
+               "MSC endpoint buffer must contain whole SD sectors");
+
 // Invoked when received GET CONFIGURATION DESCRIPTOR
 // Application return pointer to descriptor
 // Descriptor contents must exist long enough for transfer to complete
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
   (void)index; // for multiple configurations
+  if (AdvUsbMscPersonality() != 0) {
+#if TUD_OPT_HIGH_SPEED
+    return (tud_speed_get() == TUSB_SPEED_HIGH) ? desc_msc_hs_configuration
+                                                : desc_msc_fs_configuration;
+#else
+    return desc_msc_fs_configuration;
+#endif
+  }
 #if TUD_OPT_HIGH_SPEED
   // Although we are highspeed, host may be fullspeed.
   return (tud_speed_get() == TUSB_SPEED_HIGH) ? desc_hs_configuration
@@ -223,7 +262,9 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
     // https://docs.microsoft.com/en-us/windows-hardware/drivers/usbcon/microsoft-defined-usb-descriptors
     if (!(index < sizeof(string_desc_arr) / sizeof(string_desc_arr[0])))
       return NULL;
-    const char *str = string_desc_arr[index];
+    const char *str = (index == 2 && AdvUsbMscPersonality() != 0)
+                          ? "PicoTracker Advance SD"
+                          : string_desc_arr[index];
     // Cap at max char
     chr_count = strlen(str);
     if (chr_count > 31)

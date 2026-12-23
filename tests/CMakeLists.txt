@@ -65,6 +65,9 @@ add_executable(picoTracker_tests
   big_hex_field_tests.cpp
   filesystem_api_contract_tests.cpp
   filesystem_math_tests.cpp
+  checked_file_tests.cpp
+  project_reconciliation_tests.cpp
+  sd_access_policy_tests.cpp
   filesystem_path_tests.cpp
   foundation_types_tests.cpp
   charger_host_power_tests.cpp

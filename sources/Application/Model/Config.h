@@ -33,6 +33,8 @@ public:
   void ProcessArguments(int argc, char **argv);
   bool Save();
   bool IsInstrumentAuditionEnabled();
+  static void SetStartupRecoveryRequired(bool required);
+  static bool StartupRecoveryRequired();
 
   // Methods for handling color variables and themes
   void WriteColorVariables(tinyxml2::XMLPrinter *printer);
@@ -46,6 +48,7 @@ public:
   void ResetTheme();
 
 private:
+  static bool startupRecoveryRequired_;
   etl::vector<Variable *, 28> variables_;
   // Config variables (kept as members to avoid heap allocation)
   WatchedVariable background_;

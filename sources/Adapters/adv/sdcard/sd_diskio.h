@@ -29,6 +29,14 @@ extern "C" {
 /* Exported functions ------------------------------------------------------- */
 extern const Diskio_drvTypeDef SD_DMA_Driver;
 
+// Raw whole-device access for the USB MSC backend. These functions do not
+// mount or unmount FatFs; the caller must own the media exclusively.
+DRESULT SD_RawRead(BYTE *buff, LBA_t sector, UINT count);
+DRESULT SD_RawWrite(const BYTE *buff, LBA_t sector, UINT count);
+DRESULT SD_RawSync(void);
+DRESULT SD_RawGeometry(DWORD *sectorCount, WORD *sectorSize);
+DSTATUS SD_RawStatus(void);
+
 #ifdef __cplusplus
 }
 #endif

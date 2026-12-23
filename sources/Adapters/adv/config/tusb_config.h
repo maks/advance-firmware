@@ -56,7 +56,11 @@ extern "C" {
 #endif
 //------------- CLASS -------------//
 #define CFG_TUD_CDC 1
-#define CFG_TUD_MSC 0
+#define CFG_TUD_MSC 1
+#define CFG_TUD_MSC_EP_BUFSIZE 512
+// Keep the new MSC transfer buffer out of the nearly full AXI RAM region.
+// Other TinyUSB classes retain their existing memory placement.
+#define CFG_TUD_MSC_MEM_SECTION __attribute__((section(".RAM_D2")))
 #define CFG_TUD_HID 0
 #define CFG_TUD_MIDI 1
 #define CFG_TUD_AUDIO 1

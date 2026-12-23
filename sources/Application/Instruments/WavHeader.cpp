@@ -391,6 +391,9 @@ WavHeaderWriter::ReadHeader(I_File *file) {
 
 etl::expected<StreamWavDescriptor, WAVEFILE_ERROR>
 StreamWavDescriptor::Read(I_File *file) {
+  if (file == nullptr) {
+    return etl::unexpected(INVALID_FILE);
+  }
   const auto header = WavHeaderWriter::ReadHeader(file);
   if (!header) {
     return etl::unexpected(header.error());

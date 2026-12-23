@@ -83,6 +83,89 @@ bool buildProjectSamplesPath(const char *projectName,
                                   projectSamplesPath);
 }
 
+bool hasWavExtension(const char *name) {
+  const char *extension = std::strrchr(name, '.');
+  return extension != nullptr && strcasecmp(extension, ".wav") == 0;
+}
+
+bool directoryIsMissing(FileSystem *fs, const char *directory) {
+  FileSystemPath::PathString parent;
+  FileSystemPath::PathString leaf;
+  if (!FileSystemPath::DirName(directory, parent) ||
+      !FileSystemPath::BaseName(directory, leaf)) {
+    return false;
+  }
+
+  // A failed exists() call can represent either a missing directory or an I/O
+  // error. Confirm the absence through a successful parent listing instead of
+  // treating every failed lookup as an optional samples directory.
+  auto &entries = GetSampleLoadEntries();
+  entries.clear();
+  if (!fs->ListDirectory(parent.c_str(), &entries, "", false, true)) {
+    return false;
+  }
+  for (const auto &entry : entries) {
+    if (entry.name == leaf.c_str()) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool validateSampleDirectory(FileSystem *fs, const char *directory,
+                             bool residentSamples) {
+  if (!fs->exists(directory)) {
+    return directoryIsMissing(fs, directory);
+  }
+
+  auto &entries = GetSampleLoadEntries();
+  entries.clear();
+  // ListDirectory reports truncation as failure. Fail closed rather than
+  // validating only a prefix of a host-modified sample directory.
+  if (!fs->ListDirectory(directory, &entries, "", false, true)) {
+    return false;
+  }
+
+  for (const auto &entry : entries) {
+    if (entry.type != PFT_FILE ||
+        (residentSamples && !hasWavExtension(entry.name.c_str()))) {
+      continue;
+    }
+
+    FileSystemPath::PathString path;
+    if (!FileSystemPath::JoinPath(directory, entry.name.c_str(), path)) {
+      return false;
+    }
+
+    if (!residentSamples) {
+      FileHandle file = fs->Open(path.c_str(), "r");
+      if (!file) {
+        return false;
+      }
+      const auto descriptor = StreamWavDescriptor::Read(file.get());
+      const bool finalized = file.Finalize();
+      if (!descriptor || !finalized || descriptor->frameCount == 0) {
+        return false;
+      }
+      continue;
+    }
+
+    WavFile wave;
+    if (!wave.Open(path.c_str())) {
+      return false;
+    }
+    const bool valid =
+        wave.GetSize(0) > 0 && wave.GetSampleRate(0) > 0 &&
+        (wave.GetChannelCount(0) == 1 || wave.GetChannelCount(0) == 2) &&
+        wave.GetDiskSize(0) > 0;
+    wave.Close();
+    if (!valid) {
+      return false;
+    }
+  }
+  return true;
+}
+
 SRC_STATE *createImportResampler(int preferredConverter, int32_t channelCount,
                                  int *outError) {
   int srcError = SRC_ERR_NO_ERROR;
@@ -121,6 +204,31 @@ SamplePool::~SamplePool() {
     wav_[i].Close();
   };
 };
+
+bool SamplePool::ValidateProjectSamples(const char *projectName) {
+  if (projectName == nullptr || projectName[0] == '\0' ||
+      std::strcmp(projectName, ".") == 0 ||
+      std::strcmp(projectName, "..") == 0 ||
+      std::strpbrk(projectName, "/\\:") != nullptr) {
+    return false;
+  }
+
+  FileSystem *fs = FileSystem::GetInstance();
+  FileSystemPath::PathString projectPath;
+  FileSystemPath::PathString samplesPath;
+  FileSystemPath::PathString streamSamplesPath;
+  if (fs == nullptr ||
+      !FileSystemPath::JoinPath(PROJECTS_DIR, projectName, projectPath) ||
+      !FileSystemPath::JoinPath(projectPath.c_str(), PROJECT_SAMPLES_DIR,
+                                samplesPath) ||
+      !FileSystemPath::JoinPath(projectPath.c_str(), PROJECT_STREAM_SAMPLES_DIR,
+                                streamSamplesPath)) {
+    return false;
+  }
+
+  return validateSampleDirectory(fs, samplesPath.c_str(), true) &&
+         validateSampleDirectory(fs, streamSamplesPath.c_str(), false);
+}
 
 void SamplePool::updateStatus(uint32_t index, uint32_t total,
                               const char *message) {

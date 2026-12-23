@@ -47,6 +47,9 @@ enum class SampleConversionErrorCode : uint8_t {
 class SamplePool : public T_Factory<SamplePool>, public Observable {
 public:
   void Load(const char *projectName);
+  // Validate audio files before a reconciliation reload destroys the current
+  // in-memory project. Normal project loading retains its legacy behavior.
+  bool ValidateProjectSamples(const char *projectName);
   SamplePool();
   virtual void Reset() = 0;
   virtual ~SamplePool();

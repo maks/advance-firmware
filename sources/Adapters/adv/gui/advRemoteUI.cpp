@@ -11,6 +11,7 @@
  */
 
 #include "advRemoteUI.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "tusb.h"
 #include <Adapters/adv/platform/platform.h>
 #include <cstdint>
@@ -27,12 +28,16 @@
 // REMOTE_UI_CMD_MARKER and also verify the expected byte count length of each
 // command received to check for any transmission errors.
 void sendToUSBCDC(char data[], uint32_t length) {
-  if (!tud_inited() || !tud_cdc_connected()) {
+  if (!tud_inited() || AdvUsbMscPersonality() != 0 ||
+      !tud_cdc_connected()) {
     return;
   }
 
   uint32_t sent = 0;
   while (sent < length) {
+    if (!tud_inited() || AdvUsbMscPersonality() != 0) {
+      return;
+    }
     // tud_task() is called by its own USBDevice FreeRTOS task which will cause
     // processing of outgoing data, freeing up tinyusb buffer space
     uint32_t available = tud_cdc_write_available();
@@ -50,6 +55,9 @@ void sendToUSBCDC(char data[], uint32_t length) {
     vTaskDelay(pdMS_TO_TICKS(1));
   }
 
-  // After the entire message is queued, flush it.
-  tud_cdc_write_flush();
+  // After the entire message is queued, flush it only if the composite
+  // personality is still active.
+  if (tud_inited() && AdvUsbMscPersonality() == 0) {
+    tud_cdc_write_flush();
+  }
 }

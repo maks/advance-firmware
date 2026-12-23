@@ -22,6 +22,11 @@ extern "C" {
 
 #define DEFAULT_ERROR_MESSAGE_DELAY_SEC 5
 
+// Set from a debugger to keep fatal-error screens visible instead of powering
+// off after DEFAULT_ERROR_MESSAGE_DELAY_SEC. Normal shutdown paths are
+// unchanged.
+extern volatile bool debugDisableErrorPoweroff;
+
 __attribute__((noreturn)) void
 critical_error_message(const ErrorBitmap *bitmap, const char *title,
                        const char *const *detailLines, size_t detailLineCount,

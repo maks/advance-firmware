@@ -46,7 +46,7 @@ public:
   virtual void SaveContent(tinyxml2::XMLPrinter *printer);
   virtual void RestoreContent(PersistencyDocument *doc);
   void Init();
-  void ResolveStreamSamples(const char *projectName);
+  bool ResolveStreamSamples(const char *projectName);
   void DetachStreamSamples();
   void OnStart();
   unsigned short GetNextAndAssignID(InstrumentType type, unsigned char id);

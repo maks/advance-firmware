@@ -12,6 +12,9 @@
  */
 
 #include "Player.h"
+#if defined(ADV)
+#include "Adapters/adv/usb/usb_disk.h"
+#endif
 #include "Application/Effects/DelayOutputEffect.h"
 #include "Application/Instruments/I_Instrument.h"
 #include "Application/Instruments/MidiVoicePickup.h"
@@ -36,6 +39,14 @@
 #include <string.h>
 
 namespace {
+
+bool PlaybackAdmission() {
+#if defined(ADV)
+  return AdvSdAccessLocalAdmission();
+#else
+  return true;
+#endif
+}
 
 constexpr size_t MidiVoicePickupSourceCount = 2;
 constexpr size_t MidiVoicePickupCCCount = 35;
@@ -214,7 +225,7 @@ bool Player::IsChannelMuted(int channel) {
 
 void Player::Start(PlayMode mode, bool forceSongMode, MixerServiceMode msmMode,
                    bool stopAtEnd, SongLoopRange songLoopRange) {
-  if (DslibraryExtractor::IsActive()) {
+  if (!PlaybackAdmission() || DslibraryExtractor::IsActive()) {
     return;
   }
 
@@ -640,6 +651,9 @@ int Player::GetChannelSongPlayPosition(int channel) {
 void Player::OnStartButton(PlayMode origin, unsigned int from,
                            bool startFromPrevious, unsigned char chainPos,
                            MixerServiceMode msmMode, bool stopAtEnd) {
+  if (!PlaybackAdmission() && !IsRunning()) {
+    return;
+  }
 
   switch (GetSequencerMode()) {
 
@@ -667,6 +681,9 @@ void Player::OnSongStartButton(unsigned int from, unsigned int to,
                                bool requestStop, bool forceImmediate,
                                MixerServiceMode msmMode, bool stopAtEnd,
                                int useStartRow, SongLoopRange songLoopRange) {
+  if (!PlaybackAdmission() && !IsRunning()) {
+    return;
+  }
 
   switch (GetSequencerMode()) {
 
@@ -768,6 +785,9 @@ void Player::OnSongStartButton(unsigned int from, unsigned int to,
 }
 
 bool Player::ToggleLiveStartStop(MixerServiceMode msmMode) {
+  if (!PlaybackAdmission() && !IsRunning()) {
+    return false;
+  }
   if ((GetSequencerMode() != SM_LIVE) || (viewData_ == nullptr)) {
     return false;
   }
@@ -1886,11 +1906,15 @@ PlayerEventType PlayerEvent::GetType() { return type_; };
 unsigned int PlayerEvent::GetTickCount() { return tickCount_; };
 
 void Player::StartStreaming(const char *name, int startSample) {
-  mixer_.StartStreaming(name, startSample);
+  if (PlaybackAdmission()) {
+    mixer_.StartStreaming(name, startSample);
+  }
 }
 
 void Player::StartLoopingStreaming(const char *name) {
-  mixer_.StartLoopingStreaming(name);
+  if (PlaybackAdmission()) {
+    mixer_.StartLoopingStreaming(name);
+  }
 }
 
 void Player::StopStreaming() { mixer_.StopStreaming(); }
@@ -1899,7 +1923,9 @@ bool Player::IsStreamingActive() { return mixer_.IsStreamingActive(); }
 
 void Player::StartRecordStreaming(uint16_t *srcBuffer, uint32_t size,
                                   bool stereo) {
-  mixer_.StartRecordStreaming(srcBuffer, size, stereo);
+  if (PlaybackAdmission()) {
+    mixer_.StartRecordStreaming(srcBuffer, size, stereo);
+  }
 }
 
 void Player::StopRecordStreaming() { mixer_.StopRecordStreaming(); }
@@ -1978,7 +2004,8 @@ void Player::PlayDirectNote(unsigned short instrumentIndex,
                             unsigned short channel, unsigned char note,
                             unsigned char velocity,
                             DirectNoteChannelState &state) {
-  if (!project_ || instrumentIndex >= MAX_INSTRUMENT_COUNT ||
+  if (!PlaybackAdmission() || !project_ ||
+      instrumentIndex >= MAX_INSTRUMENT_COUNT ||
       channel >= SONG_CHANNEL_COUNT)
     return;
 
@@ -2019,7 +2046,8 @@ void Player::StopDirectNote(unsigned short channel,
 void Player::PlayMidiNote(MidiInputSource inputSource, uint8_t midiChannel,
                           uint8_t instrumentIndex, uint8_t note,
                           uint8_t velocity) {
-  if (!project_ || midiChannel >= MIDI_INPUT_CHANNEL_COUNT ||
+  if (!PlaybackAdmission() || !project_ ||
+      midiChannel >= MIDI_INPUT_CHANNEL_COUNT ||
       instrumentIndex >= MAX_INSTRUMENT_COUNT || note > 127 || velocity == 0) {
     return;
   }
@@ -2191,7 +2219,8 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
 }
 
 void Player::ControlSurfacePlay() {
-  if ((project_ == nullptr) || (viewData_ == nullptr)) {
+  if (!PlaybackAdmission() || (project_ == nullptr) ||
+      (viewData_ == nullptr)) {
     return;
   }
 
@@ -2234,6 +2263,9 @@ void Player::ControlSurfaceStop() {
 }
 
 void Player::ToggleMidiPause() {
+  if (!PlaybackAdmission() && !isRunning_) {
+    return;
+  }
   if (viewData_ == nullptr) {
     return;
   }
