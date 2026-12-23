@@ -94,53 +94,26 @@ static bool SaveAsProject(ProjectView &projectView) {
   PersistencyService *persist = PersistencyService::GetInstance();
   const auto projName = projectView.getProjectName();
   const auto oldProjName = projectView.getOldProjectName();
-  bool reconciling = false;
 
 #if defined(ADV)
-  reconciling = AdvSdAccessReconciliationPending();
-  if (reconciling &&
-      (oldProjName == projName || persist->Exists(projName.c_str()) ||
-       !AdvSdAccessAuthorizeReconciliationSave(projName.c_str()))) {
+  if (AdvSdAccessReconciliationPending()) {
     return false;
   }
 #endif
 
   if (persist->Save(projName.c_str(), oldProjName.c_str(), true) !=
       PERSIST_SAVED) {
-#if defined(ADV)
-    if (reconciling) {
-      AdvSdAccessClearReconciliationSave();
-    }
-#endif
     Trace::Error("failed to save renamed project %s [old: %s]",
                  projName.c_str(), oldProjName.c_str());
     return false;
   }
 
   if (persist->SaveProjectState(projName.c_str()) != PERSIST_SAVED) {
-#if defined(ADV)
-    if (reconciling) {
-      AdvSdAccessClearReconciliationSave();
-    }
-#endif
     Trace::Error("Failed to save project state");
     return false;
   }
 
-#if defined(ADV)
-  if (reconciling) {
-    AdvSdAccessClearReconciliationSave();
-    AppWindow *app = AppWindow::GetInstance();
-    if (app == nullptr ||
-        !app->CompleteUsbDiskReconciliation(projName.c_str())) {
-      // The new project was saved successfully, but its reload/card check did
-      // not complete. Keep reconciliation pending rather than reopening writes.
-      Trace::Error("USB reconciliation reload deferred");
-      return false;
-    }
-  }
-#endif
-  if (!reconciling && !oldProjName.empty() && oldProjName != projName) {
+  if (!oldProjName.empty() && oldProjName != projName) {
     persist->ClearAutosave(oldProjName.c_str());
   }
   Trace::Log("PROJECTVIEW-STATIC", "SAVED_AS:%s", projName.c_str());

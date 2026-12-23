@@ -33,6 +33,7 @@ typedef struct {
   uint32_t localOperations;
   uint32_t localHandles;
   uint32_t usbOperations;
+  uint32_t usbTransferCount;
   bool cardPresent;
   bool usbReady;
   bool ejectPending;

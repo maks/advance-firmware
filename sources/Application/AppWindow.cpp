@@ -440,6 +440,7 @@ bool AppWindow::PrepareForUsbDiskAccess() {
   usbDiskSnapshotValid_ = true;
   usbDiskCachesInvalidated_ = false;
   usbDiskReconciliationPromptShown_ = false;
+  usbDiskReloadFailed_ = false;
   return true;
 }
 
@@ -449,6 +450,15 @@ void AppWindow::CancelUsbDiskPreparation() {
   usbDiskProjectName_.clear();
   usbDiskSnapshotValid_ = false;
   usbDiskCachesInvalidated_ = false;
+  usbDiskReconciliationPromptShown_ = false;
+  usbDiskReloadFailed_ = false;
+}
+
+void AppWindow::RetryUsbDiskReload() {
+  if (!usbDiskSnapshotValid_ || !AdvSdAccessReconciliationPending()) {
+    return;
+  }
+  usbDiskReloadFailed_ = false;
   usbDiskReconciliationPromptShown_ = false;
 }
 
@@ -468,11 +478,13 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
       usbDiskSnapshotValid_ = false;
       usbDiskCachesInvalidated_ = false;
       usbDiskReconciliationPromptShown_ = false;
+      usbDiskReloadFailed_ = false;
     }
     return;
   }
   if (sdSnapshot.state != ADV_SD_ACCESS_LOCAL || !sdSnapshot.cardPresent ||
       !AdvSdAccessLocalAdmission() || !AdvSdCardMounted()) {
+    usbDiskReloadFailed_ = false;
     return;
   }
 
@@ -487,18 +499,23 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
   };
 
   if (sdSnapshot.cardGeneration != usbDiskCardGeneration_) {
+    usbDiskReloadFailed_ = false;
     showPrompt("SD card changed during USB session; check card before saving");
+    return;
+  }
+  if (usbDiskReloadFailed_) {
     return;
   }
 
   // Browser listings can outlive a remount even when the project bytes are
-  // unchanged. Drain the stream worker and reset them once; a
-  // conflicting review remains pending without repeating this work every frame.
+  // unchanged. Drain the stream worker and reset them once; a failed reload
+  // remains pending without repeating this work every frame.
   if (!usbDiskCachesInvalidated_) {
     if (Player *player = Player::GetInstance()) {
       player->Kill();
     }
     if (!SampleStreamService::Flush()) {
+      usbDiskReloadFailed_ = true;
       showPrompt("Could not flush USB sample state; check card before saving");
       return;
     }
@@ -512,51 +529,20 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
     usbDiskCachesInvalidated_ = true;
   }
 
-  auto fs = FileSystem::GetInstance();
-  FileSystemPath::PathString projectPath;
-  FileSystemPath::PathString explicitPath;
-  FileSystemPath::PathString autoSavePath;
-  if (fs == nullptr ||
-      !FileSystemPath::JoinPath(PROJECTS_DIR, usbDiskProjectName_.c_str(),
-                                projectPath) ||
-      !FileSystemPath::JoinPath(projectPath.c_str(), PROJECT_DATA_FILE,
-                                explicitPath) ||
-      !FileSystemPath::JoinPath(projectPath.c_str(), AUTO_SAVE_FILENAME,
-                                autoSavePath)) {
-    showPrompt("USB project paths are invalid; card recovery required");
-    return;
-  }
-
-  ProjectReconciliation::ProjectSnapshot snapshot = usbDiskSnapshot_;
-  ProjectReconciliation::CaptureAfter(
-      fs, explicitPath.c_str(), autoSavePath.c_str(), "/.config.xml", snapshot);
-  const auto projectAction = ProjectReconciliation::DecideProject(snapshot);
-  const auto configAction = ProjectReconciliation::DecideConfig(
-      snapshot.configBefore, snapshot.configAfter);
-  if (projectAction == ProjectReconciliation::ProjectAction::ChooseVersion ||
-      projectAction == ProjectReconciliation::ProjectAction::RecoveryRequired ||
-      configAction != ProjectReconciliation::ConfigAction::Unchanged) {
-    showPrompt(configAction != ProjectReconciliation::ConfigAction::Unchanged
-                   ? "USB config changed; review on Device screen"
-                   : "USB project changed; review versions on Device screen");
-    return;
-  }
-
-  const char *filename =
-      projectAction == ProjectReconciliation::ProjectAction::LoadExplicit ||
-              !snapshot.activeAutosave
-          ? PROJECT_DATA_FILE
-          : AUTO_SAVE_FILENAME;
+  // Always reload the current project after the Advance returns control from
+  // USB disk access. The normal loader uses the current autosave when present,
+  // otherwise the explicit project file.
   usbDiskReconciliationLoad_ = true;
-  const LoadProjectResult result =
-      LoadProject(usbDiskProjectName_.c_str(), filename);
+  const LoadProjectResult result = LoadProject(usbDiskProjectName_.c_str());
   usbDiskReconciliationLoad_ = false;
   if (result != LoadProjectResult::LOAD_OK) {
+    usbDiskReloadFailed_ = true;
     (void)SampleStreamService::Flush();
     showPrompt("Could not reload USB project; card recovery required");
     return;
   }
   if (!AdvSdAccessAcknowledgeReconciliation()) {
+    usbDiskReloadFailed_ = true;
     (void)SampleStreamService::Flush();
     showPrompt("USB card is not ready; reconciliation remains blocked");
     return;
@@ -567,6 +553,7 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
   usbDiskSnapshotValid_ = false;
   usbDiskCachesInvalidated_ = false;
   usbDiskReconciliationPromptShown_ = false;
+  usbDiskReloadFailed_ = false;
   PersistencyService *persist = PersistencyService::GetInstance();
   if (persist != nullptr &&
       persist->SaveProjectState(projectName_) != PERSIST_SAVED) {
@@ -574,33 +561,6 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
   }
 }
 
-bool AppWindow::CompleteUsbDiskReconciliation(const char *projectName) {
-  if (projectName == nullptr || !usbDiskSnapshotValid_) {
-    return false;
-  }
-
-  // Save As has already installed and verified the explicit project. Load that
-  // exact file while the reconciliation gate is still closed, then acknowledge
-  // only after the reload succeeds.
-  usbDiskReconciliationLoad_ = true;
-  const LoadProjectResult result = LoadProject(projectName, PROJECT_DATA_FILE);
-  usbDiskReconciliationLoad_ = false;
-  if (result != LoadProjectResult::LOAD_OK) {
-    (void)SampleStreamService::Flush();
-    return false;
-  }
-  if (!AdvSdAccessAcknowledgeReconciliation()) {
-    (void)SampleStreamService::Flush();
-    return false;
-  }
-
-  usbDiskSnapshot_ = {};
-  usbDiskProjectName_.clear();
-  usbDiskSnapshotValid_ = false;
-  usbDiskCachesInvalidated_ = false;
-  usbDiskReconciliationPromptShown_ = false;
-  return true;
-}
 #endif
 
 namespace {
@@ -1321,8 +1281,8 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName,
 
 #if defined(ADV)
   if (AdvSdAccessReconciliationPending()) {
-    // The reconciliation owner records the selected project only after it has
-    // completed the fingerprint review and cleared the write gate.
+    // The post-USB reload records the selected project only after it has
+    // successfully reloaded and cleared the write gate.
     return LoadProjectResult::LOAD_OK;
   }
 #endif
@@ -1500,6 +1460,19 @@ void AppWindow::AnimationUpdate() {
 
 #if defined(ADV)
   ReconcileUsbDiskAfterReturn();
+#if defined(SERIAL_REPL)
+  if (replUsbDiskRequest_) {
+    replUsbDiskRequest_ = false;
+    if (!PrepareForUsbDiskAccess() || !AdvSdAccessRequestEnable(true)) {
+      if (!AdvSdAccessReconciliationPending()) {
+        CancelUsbDiskPreparation();
+      }
+      Trace::Error("USBDISK: REPL enable failed");
+    } else {
+      Trace::Log("USBDISK", "REPL enable requested");
+    }
+  }
+#endif
 #endif
 
   if (awaitingProjectLoadAck_) {

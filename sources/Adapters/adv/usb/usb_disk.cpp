@@ -32,10 +32,12 @@ constexpr uint32_t kMscSectorSize = 512;
 constexpr uint32_t kMscMaxSectorsPerTransfer = 128;
 constexpr uint8_t kScsiSynchronizeCache = 0x35;
 
-// Keep the first hardware session read-only. A controlled write test must
-// explicitly opt in with ADV_USB_MSC_WRITE_ENABLED=1 after read/bounds tests.
+// Host writes are allowed only during an active USB-owned session. The
+// transfer path checks capacity and handles partial sectors with
+// read/modify/write. Controlled read-only test builds can override this
+// compile-time option.
 #ifndef ADV_USB_MSC_WRITE_ENABLED
-#define ADV_USB_MSC_WRITE_ENABLED 0
+#define ADV_USB_MSC_WRITE_ENABLED 1
 #endif
 
 SdAccessPolicy policy;
@@ -49,6 +51,7 @@ uint32_t localOperations = 0;
 uint32_t localHandles = 0;
 bool localInvalidationPending = false;
 uint32_t usbOperations = 0;
+uint32_t usbTransferCount = 0;
 uint32_t transitionStartedTick = 0;
 uint32_t lastError = 0;
 uint32_t mscBlockCount = 0;
@@ -282,6 +285,11 @@ int32_t MscTransfer(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer,
       if (write) {
         Lock();
         hostWriteObserved = true;
+        ++usbTransferCount;
+        Unlock();
+      } else {
+        Lock();
+        ++usbTransferCount;
         Unlock();
       }
       const DRESULT result =
@@ -670,6 +678,7 @@ void AdvSdAccessGetSnapshot(AdvSdAccessSnapshot *snapshot) {
   snapshot->localOperations = localOperations;
   snapshot->localHandles = localHandles;
   snapshot->usbOperations = usbOperations;
+  snapshot->usbTransferCount = usbTransferCount;
   snapshot->cardPresent = policy.cardPresent();
   snapshot->usbReady = policy.usbReady();
   snapshot->ejectPending = policy.ejectPending();

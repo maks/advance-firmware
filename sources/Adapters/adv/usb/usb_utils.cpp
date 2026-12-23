@@ -353,9 +353,14 @@ bool usbSetMscPersonality(bool msc) {
     return false;
   }
 
-  if (tud_inited() && !tud_deinit(0)) {
-    Trace::Error("USBDisk: failed to deinit device stack");
-    return false;
+  if (tud_inited()) {
+    if (!tud_deinit(0)) {
+      Trace::Error("USBDisk: failed to deinit device stack");
+      return false;
+    }
+    // Keep D+ detached long enough for the host hub to register a clean
+    // disconnect before re-enumerating with the new USB personality.
+    vTaskDelay(pdMS_TO_TICKS(50));
   }
   resetUSBMidiSoftwareState();
 

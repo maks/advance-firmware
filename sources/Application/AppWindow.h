@@ -90,7 +90,10 @@ public:
   bool PrepareForUsbDiskAccess();
   void CancelUsbDiskPreparation();
   void ReconcileUsbDiskAfterReturn();
-  bool CompleteUsbDiskReconciliation(const char *projectName);
+  void RetryUsbDiskReload();
+#if defined(SERIAL_REPL)
+  void RequestUsbDiskAccessFromRepl() { replUsbDiskRequest_ = true; }
+#endif
 #endif
   bool GetSongSelectionRect(GUIRect &selectionRect) const;
   bool
@@ -196,6 +199,10 @@ private:
   bool usbDiskCachesInvalidated_ = false;
   bool usbDiskReconciliationLoad_ = false;
   bool usbDiskReconciliationPromptShown_ = false;
+  bool usbDiskReloadFailed_ = false;
+#if defined(SERIAL_REPL)
+  volatile bool replUsbDiskRequest_ = false;
+#endif
 #endif
 
   bool loadProject_ = false;

@@ -119,20 +119,6 @@ static void BootselCallback(View &v, ModalView &dialog) {
 };
 
 #if defined(ADV)
-static void ReconciliationCallback(View &v, ModalView &dialog) {
-  (void)v;
-  if (dialog.GetReturnCode() == MBL_YES) {
-    // Keeping RAM state is only safe through an explicit Save As to a new
-    // destination. Do not clear the write gate here: doing so would let the
-    // next autosave overwrite files that the host may have changed.
-    MessageBox *mb = MessageBox::Create(
-        v, "Use Project Save As to a new destination", MBBF_OK);
-    v.DoModal(mb);
-  } else {
-    Trace::Log("DEVICEVIEW", "USB disk reconciliation deferred");
-  }
-}
-
 static void UsbDiskCallback(View &v, ModalView &dialog) {
   if (dialog.GetReturnCode() != MBL_YES) {
     return;
@@ -326,32 +312,54 @@ void DeviceView::AnimationUpdate() {
 #if defined(ADV)
   AdvSdAccessSnapshot sdSnapshot;
   AdvSdAccessGetSnapshot(&sdSnapshot);
+  if (sdSnapshot.usbTransferCount != usbDiskLastTransferCount_) {
+    usbDiskLastTransferCount_ = sdSnapshot.usbTransferCount;
+    usbDiskActivityFrames_ = 15;
+  } else if (usbDiskActivityFrames_ > 0) {
+    --usbDiskActivityFrames_;
+  }
+  ++usbDiskAnimPhase_;
+  static constexpr const char *kDots[4] = {"", ".", "..", "..."};
+  const char *dots = kDots[(usbDiskAnimPhase_ >> 3) & 0x3];
+  char diskNameBuf[32];
   const char *diskName = "USB Disk: Off";
   switch (sdSnapshot.state) {
   case ADV_SD_ACCESS_PREPARING:
+    usbDiskActivityFrames_ = 0;
     diskName = "USB Disk: Preparing";
     break;
   case ADV_SD_ACCESS_EXPORTING:
-    diskName = "USB Disk: Connecting";
+    usbDiskActivityFrames_ = 0;
+    npf_snprintf(diskNameBuf, sizeof(diskNameBuf), "USB Disk: Connecting%s",
+                 dots);
+    diskName = diskNameBuf;
     break;
   case ADV_SD_ACCESS_EXPORTED:
     if (sdSnapshot.ejectPending) {
+      usbDiskActivityFrames_ = 0;
       diskName = "Eject on computer";
+    } else if (usbDiskActivityFrames_ > 0) {
+      npf_snprintf(diskNameBuf, sizeof(diskNameBuf), "USB Disk: Accessing%s",
+                   dots);
+      diskName = diskNameBuf;
     } else {
       diskName =
           sdSnapshot.writable ? "USB Disk: On - eject" : "USB Disk: Read-only";
     }
     break;
   case ADV_SD_ACCESS_RETURNING:
+    usbDiskActivityFrames_ = 0;
     diskName = "USB Disk: Restoring";
     break;
   case ADV_SD_ACCESS_RECOVERY:
+    usbDiskActivityFrames_ = 0;
     diskName = "USB Disk: Check card";
     break;
   case ADV_SD_ACCESS_LOCAL:
   default:
+    usbDiskActivityFrames_ = 0;
     if (sdSnapshot.reconciliationPending) {
-      diskName = "USB Disk: Review";
+      diskName = "USB Disk: Reloading";
     } else if (!AdvUsbDeviceEnumerated() || !AdvSdCardMounted()) {
       diskName = "USB Disk: No host";
     } else if (Player::GetInstance()->IsRunning() || IsRecordingActive()) {
@@ -467,9 +475,18 @@ void DeviceView::Update(Observable &, I_ObservableData *data) {
     AdvSdAccessSnapshot sdSnapshot;
     AdvSdAccessGetSnapshot(&sdSnapshot);
     if (sdSnapshot.reconciliationPending) {
-      MessageBox *mb = MessageBox::Create(
-          *this, "Keep RAM state and allow saves?", MBBF_YES | MBBF_NO);
-      DoModal(mb, ModalViewCallback::create<&ReconciliationCallback>());
+      // The normal path reloads automatically; selecting the action retries a
+      // failed reload without offering a RAM-preservation choice.
+      if (AppWindow *app = AppWindow::GetInstance()) {
+        app->RetryUsbDiskReload();
+      }
+      return;
+    }
+    if (sdSnapshot.state == ADV_SD_ACCESS_EXPORTED &&
+        AdvUsbDeviceEnumerated()) {
+      MessageBox *mb =
+          MessageBox::Create(*this, "eject on computer \n when done", MBBF_OK);
+      DoModal(mb);
       return;
     }
     if (sdSnapshot.state != ADV_SD_ACCESS_LOCAL) {

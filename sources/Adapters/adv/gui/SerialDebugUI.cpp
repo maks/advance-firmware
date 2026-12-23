@@ -14,6 +14,7 @@
 #include "../system/advSystem.h"
 #include "Adapters/adv/audio/record.h"
 #include "Adapters/adv/usb/usb_disk.h"
+#include "Application/AppWindow.h"
 #include "Application/Model/Config.h"
 #include "System/FileSystem/FileSystem.h"
 #include "System/FileSystem/I_File.h"
@@ -170,8 +171,11 @@ void SerialDebugUI::dispatchCmd(char *input) {
     StartRecording("/recordings/testrecord.wav", 1, 0);
   } else if (strcmp(cmd, "stoprec") == 0) {
     StopRecording();
+  } else if (strcmp(cmd, "usbdisk") == 0) {
+    usbDisk(arg);
   } else if (strcmp(cmd, "help") == 0) {
-    Trace::Log("SERIALDEBUG", "cat, ls, rm, mkdir, rmdir, save, battery, help");
+    Trace::Log("SERIALDEBUG",
+               "cat, ls, rm, mkdir, rmdir, save, battery, usbdisk, help");
   } else {
     Trace::Log("SERIALDEBUG", "unknown command");
   }
@@ -293,4 +297,31 @@ void SerialDebugUI::readBattery() {
     // ms but who knows given they didnt bother to actually document it
     HAL_UART_Transmit(&huart1, (uint8_t *)buf, len, 1 * 1000);
   }
+}
+
+void SerialDebugUI::usbDisk(const char *arg) {
+  if (arg != nullptr && strcmp(arg, "status") == 0) {
+    AdvSdAccessSnapshot snap;
+    AdvSdAccessGetSnapshot(&snap);
+    Trace::Log("USBDISK",
+               "state=%d usbReady=%d eject=%d writable=%d recon=%d "
+               "localOps=%lu localHandles=%lu usbOps=%lu",
+               static_cast<int>(snap.state), snap.usbReady ? 1 : 0,
+               snap.ejectPending ? 1 : 0, snap.writable ? 1 : 0,
+               snap.reconciliationPending ? 1 : 0,
+               static_cast<unsigned long>(snap.localOperations),
+               static_cast<unsigned long>(snap.localHandles),
+               static_cast<unsigned long>(snap.usbOperations));
+    return;
+  }
+
+#if defined(SERIAL_REPL)
+  AppWindow *app = AppWindow::GetInstance();
+  if (app == nullptr) {
+    Trace::Error("USBDISK: AppWindow unavailable");
+    return;
+  }
+  app->RequestUsbDiskAccessFromRepl();
+  Trace::Log("USBDISK", "USB disk enable queued");
+#endif
 }

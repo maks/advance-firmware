@@ -57,6 +57,9 @@ private:
   bool usbStreamInactive_ = false;
   char usbDiskActionName_[32] = "USB Disk: Off";
   uint8_t usbDiskActionIndex_ = 2;
+  uint32_t usbDiskLastTransferCount_ = 0;
+  uint8_t usbDiskActivityFrames_ = 0;
+  uint8_t usbDiskAnimPhase_ = 0;
 #if ENABLE_USB_MIDI_DEBUG
   // Temporary on-screen debug aids: cached USB host MIDI port table and
   // last-packet text.
