@@ -57,7 +57,7 @@ SerialFileEntries &GetSerialFileEntries() {
 
 } // namespace
 
-SerialDebugUI::SerialDebugUI(){};
+SerialDebugUI::SerialDebugUI() {}
 
 // ref: https://forums.raspberrypi.com/viewtopic.php?t=303964
 // will return true if user pressed return and the buffer now contains the
