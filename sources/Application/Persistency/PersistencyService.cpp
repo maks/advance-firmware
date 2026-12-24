@@ -56,11 +56,7 @@ PersistencyFileEntries &GetPersistencyFileEntries() {
 }
 
 bool ValidProjectName(const char *projectName) {
-  return projectName != nullptr && projectName[0] != '\0' &&
-         std::strcmp(projectName, ".") != 0 &&
-         std::strcmp(projectName, "..") != 0 &&
-         std::strpbrk(projectName, "/\\:") == nullptr &&
-         std::strlen(projectName) <= MAX_PROJECT_NAME_LENGTH;
+  return FileSystemPath::IsValidLeafName(projectName, MAX_PROJECT_NAME_LENGTH);
 }
 
 #undef PERSISTENCY_FILE_ENTRIES_ATTRIBUTES
@@ -374,41 +370,22 @@ PersistencyResult PersistencyService::SaveProjectData(const char *projectName,
   }
 
   auto fs = FileSystem::GetInstance();
-  CheckedFile::PathString destination(pathBufferA.c_str());
-  CheckedFile::PathString temporary;
-  CheckedFile::PathString backup;
-  if (fs == nullptr || !CheckedFile::MakeReplacementPaths(
-                           fs, destination.c_str(), temporary, backup)) {
-    return PERSIST_ERROR;
-  }
-
-  auto fp = fs->Open(temporary.c_str(), "w");
-  if (!fp) {
-    Trace::Error("PERSISTENCYSERVICE: Could not open file for writing: %s",
-                 temporary.c_str());
-    return PERSIST_ERROR;
-  }
-  Trace::Log("PERSISTENCYSERVICE", "Opened Proj File: %s", temporary.c_str());
-  bool serializationOk = false;
-  {
-    tinyxml2::XMLPrinter printer(fp.get());
-    printer.OpenElement("PICOTRACKER");
-
-    // Loop on all registered persistable subservices
-    for (auto *sub : SubServices()) {
-      auto *currentItem = static_cast<Persistent *>(static_cast<void *>(sub));
-      currentItem->Save(&printer);
-    }
-    printer.CloseElement();
-    serializationOk = !printer.HadError();
-  }
-  if (!serializationOk) {
-    (void)fp.Finalize();
-    return PERSIST_ERROR;
-  }
-
-  if (!CheckedFile::FinalizeAndReplace(fs, fp, temporary, destination,
-                                       backup)) {
+  const bool saved = CheckedFile::WriteWithAndReplace(
+      fs, pathBufferA.c_str(), [this](I_File *file) {
+        tinyxml2::XMLPrinter printer(file);
+        printer.OpenElement("PICOTRACKER");
+        // Loop on all registered persistable subservices
+        for (auto *sub : SubServices()) {
+          auto *currentItem =
+              static_cast<Persistent *>(static_cast<void *>(sub));
+          currentItem->Save(&printer);
+        }
+        printer.CloseElement();
+        return !printer.HadError();
+      });
+  if (!saved) {
+    Trace::Error("PERSISTENCYSERVICE: Failed to save project file: %s",
+                 pathBufferA.c_str());
     return PERSIST_ERROR;
   }
 

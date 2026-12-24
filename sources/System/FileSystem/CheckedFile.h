@@ -20,11 +20,79 @@ namespace CheckedFile {
 
 using PathString = FileSystemPath::PathString;
 
+namespace detail {
+
 inline bool HasSuffix(const PathString &path, const char *suffix) {
   const size_t suffixLength = std::strlen(suffix);
   return path.size() >= suffixLength &&
          std::strcmp(path.c_str() + path.size() - suffixLength, suffix) == 0;
 }
+
+inline bool VerifyFile(FileSystem *fs, const char *path,
+                       uint64_t expectedSize) {
+  if (fs == nullptr || path == nullptr) {
+    return false;
+  }
+
+  FileHandle file = fs->Open(path, "r");
+  if (!file) {
+    return false;
+  }
+
+  uint8_t buffer[512];
+  uint64_t remaining = expectedSize;
+  bool valid = true;
+  while (remaining != 0) {
+    const size_t request =
+        static_cast<size_t>(std::min<uint64_t>(remaining, sizeof(buffer)));
+    const int32_t count = file->Read(buffer, static_cast<int32_t>(request));
+    if (count <= 0 || static_cast<uint64_t>(count) > remaining) {
+      valid = false;
+      break;
+    }
+    remaining -= static_cast<uint64_t>(count);
+  }
+
+  if (valid) {
+    uint8_t extra = 0;
+    valid = file->Read(&extra, 1) == 0 && file->Error() == 0;
+  }
+  const bool finalized = file.Finalize();
+  return valid && finalized;
+}
+
+inline bool SyncInstalledFile(FileSystem *fs, const char *path) {
+  if (fs == nullptr || path == nullptr) {
+    return false;
+  }
+  FileHandle file = fs->Open(path, "r+");
+  if (!file) {
+    return false;
+  }
+  // Do not short-circuit cleanup: a failed sync must still close the handle.
+  const bool synced = file->Sync();
+  const bool finalized = file.Finalize();
+  return synced && finalized;
+}
+
+inline void PreserveRejectedInstallation(FileSystem *fs,
+                                         const PathString &temporary,
+                                         const PathString &destination,
+                                         const PathString &backup,
+                                         bool hadDestination) {
+  // If there was no old destination, use the backup name for the rejected
+  // new file so a restart still sees a recovery candidate.
+  const char *rejected = hadDestination ? temporary.c_str() : backup.c_str();
+  if (!fs->MoveFile(destination.c_str(), rejected) && !hadDestination) {
+    (void)fs->MoveFile(destination.c_str(), temporary.c_str());
+  }
+  if (hadDestination) {
+    // Keep both candidates if restoration cannot be completed.
+    (void)fs->MoveFile(backup.c_str(), destination.c_str());
+  }
+}
+
+} // namespace detail
 
 inline bool MakeReplacementPaths(const char *destination, PathString &temporary,
                                  PathString &backup) {
@@ -35,8 +103,8 @@ inline bool MakeReplacementPaths(const char *destination, PathString &temporary,
   PathString normalized;
   if (!FileSystemPath::NormalizePath(destination, normalized) ||
       !FileSystemPath::IsAbsolutePath(normalized.c_str()) ||
-      normalized == "/" || HasSuffix(normalized, ".tmp") ||
-      HasSuffix(normalized, ".bak")) {
+      normalized == "/" || detail::HasSuffix(normalized, ".tmp") ||
+      detail::HasSuffix(normalized, ".bak")) {
     return false;
   }
 
@@ -123,7 +191,7 @@ inline bool HasReplacementSidecars(FileSystem *fs, const char *destination) {
     return true;
   };
 
-  etl::vector<FileSystemEntry, 2> entries;
+  etl::vector<FileSystemEntry, 3> entries;
   size_t offset = 0;
   size_t total = 0;
   for (;;) {
@@ -182,7 +250,7 @@ inline FileFingerprint FingerprintFile(FileSystem *fs, const char *path) {
 
   bool found = fs->exists(normalized.c_str());
   if (!found) {
-    etl::vector<FileSystemEntry, 1> entries;
+    etl::vector<FileSystemEntry, 3> entries;
     size_t offset = 0;
     size_t total = 0;
     for (;;) {
@@ -257,74 +325,11 @@ inline FileFingerprint FingerprintFile(FileSystem *fs, const char *path) {
   return result;
 }
 
-inline bool VerifyFile(FileSystem *fs, const char *path,
-                       uint64_t expectedSize) {
-  if (fs == nullptr || path == nullptr) {
-    return false;
-  }
-
-  FileHandle file = fs->Open(path, "r");
-  if (!file) {
-    return false;
-  }
-
-  uint8_t buffer[512];
-  uint64_t remaining = expectedSize;
-  bool valid = true;
-  while (remaining != 0) {
-    const size_t request =
-        static_cast<size_t>(std::min<uint64_t>(remaining, sizeof(buffer)));
-    const int32_t count = file->Read(buffer, static_cast<int32_t>(request));
-    if (count <= 0 || static_cast<uint64_t>(count) > remaining) {
-      valid = false;
-      break;
-    }
-    remaining -= static_cast<uint64_t>(count);
-  }
-
-  if (valid) {
-    uint8_t extra = 0;
-    valid = file->Read(&extra, 1) == 0 && file->Error() == 0;
-  }
-  const bool finalized = file.Finalize();
-  return valid && finalized;
-}
-
-inline bool SyncInstalledFile(FileSystem *fs, const char *path) {
-  if (fs == nullptr || path == nullptr) {
-    return false;
-  }
-  FileHandle file = fs->Open(path, "r+");
-  if (!file) {
-    return false;
-  }
-  // Do not short-circuit cleanup: a failed sync must still close the handle.
-  const bool synced = file->Sync();
-  const bool finalized = file.Finalize();
-  return synced && finalized;
-}
-
-inline void PreserveRejectedInstallation(FileSystem *fs,
-                                         const PathString &temporary,
-                                         const PathString &destination,
-                                         const PathString &backup,
-                                         bool hadDestination) {
-  // If there was no old destination, use the backup name for the rejected
-  // new file so a restart still sees a recovery candidate.
-  const char *rejected = hadDestination ? temporary.c_str() : backup.c_str();
-  if (!fs->MoveFile(destination.c_str(), rejected) && !hadDestination) {
-    (void)fs->MoveFile(destination.c_str(), temporary.c_str());
-  }
-  if (hadDestination) {
-    // Keep both candidates if restoration cannot be completed.
-    (void)fs->MoveFile(backup.c_str(), destination.c_str());
-  }
-}
-
 inline bool ReplaceFinalized(FileSystem *fs, const PathString &temporary,
                              const PathString &destination,
                              const PathString &backup, uint64_t expectedSize) {
-  if (fs == nullptr || !VerifyFile(fs, temporary.c_str(), expectedSize) ||
+  if (fs == nullptr ||
+      !detail::VerifyFile(fs, temporary.c_str(), expectedSize) ||
       fs->exists(backup.c_str())) {
     return false;
   }
@@ -342,10 +347,9 @@ inline bool ReplaceFinalized(FileSystem *fs, const PathString &temporary,
     return false;
   }
 
-  if (!VerifyFile(fs, destination.c_str(), expectedSize) ||
-      !SyncInstalledFile(fs, destination.c_str())) {
-    PreserveRejectedInstallation(fs, temporary, destination, backup,
-                                 hadDestination);
+  if (!detail::SyncInstalledFile(fs, destination.c_str())) {
+    detail::PreserveRejectedInstallation(fs, temporary, destination, backup,
+                                         hadDestination);
     return false;
   }
 
@@ -372,6 +376,29 @@ inline bool FinalizeAndReplace(FileSystem *fs, FileHandle &file,
     return false;
   }
   return ReplaceFinalized(fs, temporary, destination, backup, expectedSize);
+}
+
+template <typename Writer>
+inline bool WriteWithAndReplace(FileSystem *fs, const char *destination,
+                                Writer &&writer) {
+  if (fs == nullptr || destination == nullptr) {
+    return false;
+  }
+  PathString destPath(destination);
+  PathString temporary;
+  PathString backup;
+  if (!MakeReplacementPaths(fs, destPath.c_str(), temporary, backup)) {
+    return false;
+  }
+  FileHandle file = fs->Open(temporary.c_str(), "w");
+  if (!file) {
+    return false;
+  }
+  if (!writer(file.get())) {
+    (void)file.Finalize();
+    return false;
+  }
+  return FinalizeAndReplace(fs, file, temporary, destPath, backup);
 }
 
 inline bool WriteAndReplace(FileSystem *fs, const PathString &temporary,

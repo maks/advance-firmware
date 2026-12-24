@@ -206,10 +206,7 @@ SamplePool::~SamplePool() {
 };
 
 bool SamplePool::ValidateProjectSamples(const char *projectName) {
-  if (projectName == nullptr || projectName[0] == '\0' ||
-      std::strcmp(projectName, ".") == 0 ||
-      std::strcmp(projectName, "..") == 0 ||
-      std::strpbrk(projectName, "/\\:") != nullptr) {
+  if (!FileSystemPath::IsValidLeafName(projectName)) {
     return false;
   }
 

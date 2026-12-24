@@ -567,35 +567,12 @@ bool Config::Save() {
   if (startupRecoveryRequired_) {
     return false;
   }
-  auto fs = FileSystem::GetInstance();
-  CheckedFile::PathString destination(CONFIG_FILE_PATH);
-  CheckedFile::PathString temporary;
-  CheckedFile::PathString backup;
-  if (fs == nullptr ||
-      !CheckedFile::MakeReplacementPaths(fs, destination.c_str(), temporary,
-                                         backup)) {
-    return false;
-  }
-
-  auto fp = fs->Open(temporary.c_str(), "w");
-  if (!fp) {
-    Trace::Error("Could not open file for writing: %s", temporary.c_str());
-    return false;
-  }
-  Trace::Log("PERSISTENCYSERVICE", "Opened Proj File: %s",
-             temporary.c_str());
-  bool serializationOk = false;
-  {
-    tinyxml2::XMLPrinter printer(fp.get());
-    SaveContent(&printer);
-    serializationOk = !printer.HadError();
-  }
-  if (!serializationOk) {
-    (void)fp.Finalize();
-    return false;
-  }
-
-  return CheckedFile::FinalizeAndReplace(fs, fp, temporary, destination, backup);
+  return CheckedFile::WriteWithAndReplace(
+      FileSystem::GetInstance(), CONFIG_FILE_PATH, [this](I_File *file) {
+        tinyxml2::XMLPrinter printer(file);
+        SaveContent(&printer);
+        return !printer.HadError();
+      });
 }
 
 // Write color variables to an XMLPrinter using the same format as in
@@ -872,32 +849,14 @@ bool Config::ExportTheme(const char *themeName, bool overwrite) {
     return false;
   }
 
-  CheckedFile::PathString destination(path.c_str());
-  CheckedFile::PathString temporary;
-  CheckedFile::PathString backup;
-  if (fs == nullptr ||
-      !CheckedFile::MakeReplacementPaths(fs, destination.c_str(), temporary,
-                                         backup)) {
-    return false;
-  }
-
-  auto fp = fs->Open(temporary.c_str(), "w");
-  if (!fp) {
-    Trace::Error("Failed to open theme file for writing: %s", path.c_str());
-    return false;
-  }
-
-  bool serializationOk = false;
-  {
-    tinyxml2::XMLPrinter printer(fp.get());
-    SaveTheme(&printer, themeName);
-    serializationOk = !printer.HadError();
-  }
-  if (!serializationOk) {
-    (void)fp.Finalize();
-    return false;
-  }
-  if (!CheckedFile::FinalizeAndReplace(fs, fp, temporary, destination, backup)) {
+  const bool exported = CheckedFile::WriteWithAndReplace(
+      fs, path.c_str(), [this, themeName](I_File *file) {
+        tinyxml2::XMLPrinter printer(file);
+        SaveTheme(&printer, themeName);
+        return !printer.HadError();
+      });
+  if (!exported) {
+    Trace::Error("Failed to export theme file: %s", path.c_str());
     return false;
   }
 

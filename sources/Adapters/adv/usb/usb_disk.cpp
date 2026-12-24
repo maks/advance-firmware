@@ -229,18 +229,17 @@ int32_t MscTransfer(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer,
   }
   Lock();
   const bool writable = mscWritable;
+  const bool admitted = policy.UsbTransferAdmission() && mscPersonality;
+  const uint32_t session = policy.usbSession();
   Unlock();
+  if (!admitted) {
+    return MscError(lun, SCSI_SENSE_NOT_READY, 0x3A, 0x00);
+  }
   if (write && !writable) {
     return MscError(lun, SCSI_SENSE_DATA_PROTECT, 0x27, 0x00);
   }
   if (!MscCapacityValid() || (buffer == nullptr && bufferSize != 0)) {
     return MscError(lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x20, 0x00);
-  }
-  Lock();
-  const uint32_t session = policy.usbSession();
-  Unlock();
-  if (!MscSessionValid(session)) {
-    return MscError(lun, SCSI_SENSE_NOT_READY, 0x3A, 0x00);
   }
   if (bufferSize == 0) {
     return 0;
@@ -268,16 +267,12 @@ int32_t MscTransfer(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer,
     if (sectorOffset == 0 && remaining >= kMscSectorSize) {
       const uint32_t sectors = static_cast<uint32_t>(std::min<uint64_t>(
           remaining / kMscSectorSize, kMscMaxSectorsPerTransfer));
+      Lock();
       if (write) {
-        Lock();
         hostWriteObserved = true;
-        ++usbTransferCount;
-        Unlock();
-      } else {
-        Lock();
-        ++usbTransferCount;
-        Unlock();
       }
+      ++usbTransferCount;
+      Unlock();
       const DRESULT result =
           write ? SD_RawWrite(bytes + completed, sector, sectors)
                 : SD_RawRead(bytes + completed, sector, sectors);
@@ -292,14 +287,17 @@ int32_t MscTransfer(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer,
     }
 
     const uint32_t chunk = std::min(remaining, kMscSectorSize - sectorOffset);
+    Lock();
+    if (write) {
+      hostWriteObserved = true;
+    }
+    ++usbTransferCount;
+    Unlock();
     if (SD_RawRead(mscSectorBuffer, sector, 1) != RES_OK) {
       return MscError(lun, SCSI_SENSE_MEDIUM_ERROR, 0x03, 0x00);
     }
     if (write) {
       std::memcpy(mscSectorBuffer + sectorOffset, bytes + completed, chunk);
-      Lock();
-      hostWriteObserved = true;
-      Unlock();
       if (SD_RawWrite(mscSectorBuffer, sector, 1) != RES_OK) {
         return MscError(lun, SCSI_SENSE_MEDIUM_ERROR, 0x03, 0x00);
       }
