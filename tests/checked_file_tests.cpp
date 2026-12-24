@@ -234,20 +234,18 @@ TEST_CASE("File fingerprints distinguish changes, absence, and read errors") {
       CheckedFile::FingerprintFile(&fs, "/projects/demo/ptsav.dat");
   REQUIRE(original.status == CheckedFile::FileFingerprintStatus::Present);
   CHECK(original.size == 3);
-  CHECK(CheckedFile::SameFileFingerprint(original, original));
 
   fs.AddFile("/projects/demo/ptsav.dat", "abd");
   const auto changed =
       CheckedFile::FingerprintFile(&fs, "/projects/demo/ptsav.dat");
   REQUIRE(changed.status == CheckedFile::FileFingerprintStatus::Present);
   CHECK(changed.size == original.size);
-  CHECK_FALSE(CheckedFile::SameFileFingerprint(original, changed));
+  CHECK(changed.hash != original.hash);
 
   fs.FailNext(FakeFileSystemOperationType::Open);
   const auto unreadable =
       CheckedFile::FingerprintFile(&fs, "/projects/demo/ptsav.dat");
   CHECK(unreadable.status == CheckedFile::FileFingerprintStatus::Unreadable);
-  CHECK_FALSE(CheckedFile::SameFileFingerprint(original, unreadable));
 
   FakeFileSystem unreadableRoot;
   unreadableRoot.FailNext(FakeFileSystemOperationType::ListDirectory);

@@ -164,7 +164,8 @@ TEST_CASE("Startup recovery scan covers config replacement candidates") {
   CHECK(env.fs.exists("/.config.xml.bak_"));
 }
 
-TEST_CASE("PersistencyService loads an explicitly selected project version") {
+TEST_CASE(
+    "PersistencyService prefers autosave when present and validates project") {
   BoundaryTestEnvironment env;
   PersistencyService *persistency = PersistencyService::GetInstance();
   env.fs.AddDirectory("/projects");
@@ -172,15 +173,15 @@ TEST_CASE("PersistencyService loads an explicitly selected project version") {
   env.fs.AddFile("/projects/demo/ptsav.dat", "<PICOTRACKER/>");
   env.fs.AddFile("/projects/demo/" AUTO_SAVE_FILENAME, "<PICOTRACKER/>");
 
-  CHECK(persistency->Load("demo", PROJECT_DATA_FILE) == PERSIST_LOADED);
+  CHECK(persistency->ValidateProject("demo"));
+  CHECK(persistency->Load("demo") == PERSIST_LOADED);
   CHECK(std::any_of(env.fs.operationLog().begin(), env.fs.operationLog().end(),
                     [](const FakeFileSystemOperation &entry) {
                       return entry.type == FakeFileSystemOperationType::Open &&
-                             entry.resolvedPath == "/projects/demo/ptsav.dat" &&
+                             entry.resolvedPath ==
+                                 "/projects/demo/" AUTO_SAVE_FILENAME &&
                              entry.success;
                     }));
-  CHECK(persistency->Load("demo", "unknown.xml") == PERSIST_LOAD_FAILED);
-  CHECK(persistency->ValidateProject("demo", AUTO_SAVE_FILENAME));
 }
 
 TEST_CASE("Project persistence rejects unsafe and overlong names") {

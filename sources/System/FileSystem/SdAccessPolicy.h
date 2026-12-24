@@ -34,7 +34,6 @@ public:
   SdAccessState state() const { return state_; }
   uint32_t cardGeneration() const { return cardGeneration_; }
   uint32_t usbSession() const { return usbSession_; }
-  uint32_t transportEpoch() const { return transportEpoch_; }
   bool cardPresent() const { return cardPresent_; }
   bool usbReady() const { return usbReady_; }
   bool ejectPending() const { return ejectPending_; }
@@ -175,7 +174,6 @@ public:
   }
 
   void TransportReset() {
-    ++transportEpoch_;
     // Retire transfers from the old enumeration as well as closing admission.
     // A later mount must start with a fresh session before MSC I/O resumes.
     ++usbSession_;
@@ -221,7 +219,6 @@ private:
   SdAccessState state_ = SdAccessState::Local;
   uint32_t cardGeneration_ = 1;
   uint32_t usbSession_ = 0;
-  uint32_t transportEpoch_ = 0;
   bool cardPresent_ = true;
   bool usbReady_ = false;
   bool ejectPending_ = false;

@@ -36,8 +36,7 @@ void InvalidateLocalFiles();
 
 class PI_File : public I_File {
 public:
-  PI_File(FIL file, bool writable = false,
-          uint32_t reconciliationGeneration = 0);
+  PI_File(FIL file, bool writable = false);
   ~PI_File();
   int Read(void *ptr, int size) override;
   int GetC() override;
@@ -61,7 +60,6 @@ private:
   bool writeFailed_;
   bool closeFailed_;
   bool finalizationFailed_;
-  uint32_t reconciliationGeneration_;
   FRESULT operationError_;
   PI_File *nextActive_;
 

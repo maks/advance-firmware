@@ -12,7 +12,6 @@
 #include "Adapters/adv/usb/usb_utils.h"
 #include "FreeRTOS.h"
 #include "System/FileSystem/FileSystemMath.h"
-#include "System/FileSystem/PathUtils.h"
 #include "System/FileSystem/SdAccessPolicy.h"
 #include "class/msc/msc_device.h"
 #include "task.h"
@@ -49,11 +48,9 @@ volatile bool criticalShutdownComplete = false;
 bool criticalShutdownLocal = false;
 uint32_t localOperations = 0;
 uint32_t localHandles = 0;
-bool localInvalidationPending = false;
 uint32_t usbOperations = 0;
 uint32_t usbTransferCount = 0;
 uint32_t transitionStartedTick = 0;
-uint32_t lastError = 0;
 uint32_t mscBlockCount = 0;
 uint16_t mscBlockSize = kMscSectorSize;
 bool mscWritable = false;
@@ -62,10 +59,6 @@ bool pendingEjectValid = false;
 bool recoveryInsertPending = false;
 bool reconciliationPending = false;
 bool hostWriteObserved = false;
-bool reconciliationSaveActive = false;
-uint32_t reconciliationSaveGeneration = 0;
-FileSystemPath::PathString reconciliationSavePrefix
-    __attribute__((section(".RAM_D2")));
 uint32_t pendingEjectSession = 0;
 volatile bool usbHostDetached = false;
 volatile bool transportUnplugged = false;
@@ -88,57 +81,55 @@ bool WriteAdmissionLocked() {
   return policy.LocalAdmission() && !reconciliationPending;
 }
 
-bool StrictWriteAdmissionLocked() {
-  return policy.LocalAdmission() && !reconciliationPending;
-}
-
-bool IsStateReplacementPath(const FileSystemPath::PathString &path) {
-  constexpr char statePath[] = "/.current";
-  constexpr size_t stateLength = sizeof(statePath) - 1;
-  if (path == statePath) {
-    return true;
-  }
-  if (path.size() <= stateLength ||
-      std::strncmp(path.c_str(), statePath, stateLength) != 0) {
+bool TryAcquireOpLocked(uint32_t &counter, bool allowed) {
+  if (!allowed || counter == std::numeric_limits<uint32_t>::max()) {
     return false;
   }
-
-  const char *suffix = path.c_str() + stateLength;
-  size_t suffixLength = 0;
-  if (std::strncmp(suffix, ".tmp", 4) == 0) {
-    suffixLength = 4;
-  } else if (std::strncmp(suffix, ".bak", 4) == 0) {
-    suffixLength = 4;
-  } else {
-    return false;
-  }
-  const char *cursor = suffix + suffixLength;
-  while (*cursor == '_') {
-    ++cursor;
-  }
-  return *cursor == '\0';
+  ++counter;
+  return true;
 }
 
-bool ReconciliationPathAllowedLocked(const FileSystemPath::PathString &path) {
-  if (!reconciliationSaveActive) {
-    return false;
-  }
-  if (IsStateReplacementPath(path)) {
-    return true;
-  }
-  if (path == reconciliationSavePrefix) {
-    return true;
-  }
-  return path.size() > reconciliationSavePrefix.size() &&
-         path.c_str()[reconciliationSavePrefix.size()] == '/' &&
-         std::strncmp(path.c_str(), reconciliationSavePrefix.c_str(),
-                      reconciliationSavePrefix.size()) == 0;
-}
-
-void SetError(uint32_t error) {
+bool LocalIdle() {
   Lock();
-  lastError = error;
+  const bool idle = localOperations == 0 && localHandles == 0;
   Unlock();
+  return idle;
+}
+
+bool LocalOperationsIdle() {
+  Lock();
+  const bool idle = localOperations == 0;
+  Unlock();
+  return idle;
+}
+
+bool UsbOperationBegin(bool allowEject) {
+  Lock();
+  const bool allowed =
+      (allowEject ? policy.UsbAdmission() : policy.UsbTransferAdmission()) &&
+      mscPersonality;
+  const bool acquired = TryAcquireOpLocked(usbOperations, allowed);
+  Unlock();
+  return acquired;
+}
+
+void UsbOperationEnd() {
+  Lock();
+  if (usbOperations != 0) {
+    --usbOperations;
+  }
+  Unlock();
+}
+
+bool UsbIdle() {
+  Lock();
+  const bool callbacksIdle = usbOperations == 0;
+  const bool mscActive = mscPersonality && tud_inited();
+  Unlock();
+  // A callback can return while TinyUSB still owns the data/status transfer.
+  // Wait for the BOT command lifecycle as well as our callback count before
+  // restarting USB or remounting the card.
+  return callbacksIdle && (!mscActive || !tud_msc_is_busy());
 }
 
 bool RestartUsbPersonality(bool msc) {
@@ -150,7 +141,7 @@ bool RestartUsbPersonality(bool msc) {
   transportUnplugged = false;
   Unlock();
 
-  const bool restarted = usbSetMscPersonality(msc);
+  const bool restarted = usbRestartDeviceStack();
   if (restarted && msc) {
     Lock();
     // No MSC host has been admitted during the initial restart. If the cable
@@ -173,7 +164,6 @@ bool RollbackBeforeHostAccess() {
     recoveryInsertPending = policy.cardPresent();
     policy.Fail();
     Unlock();
-    SetError(4);
     return false;
   }
 
@@ -196,20 +186,16 @@ bool RollbackBeforeHostAccess() {
   }
   Unlock();
   appwindow_set_sdcard_present(mounted);
-  if (!rolledBack) {
-    SetError(5);
-  }
   return rolledBack;
 }
 
 class UsbOperationScope {
 public:
   explicit UsbOperationScope(bool allowEject = false)
-      : active_(allowEject ? AdvSdAccessUsbOperationBeginForEject()
-                           : AdvSdAccessUsbOperationBegin()) {}
+      : active_(UsbOperationBegin(allowEject)) {}
   ~UsbOperationScope() {
     if (active_) {
-      AdvSdAccessUsbOperationEnd();
+      UsbOperationEnd();
     }
   }
   bool active() const { return active_; }
@@ -330,7 +316,7 @@ int32_t MscTransfer(uint8_t lun, uint32_t lba, uint32_t offset, void *buffer,
 
 } // namespace
 
-bool AdvSdAccessRequestEnable(bool idle) {
+bool AdvSdAccessRequestEnable(void) {
   if (!AdvUsbDeviceEnumerated() || !IsSdCardMounted()) {
     return false;
   }
@@ -339,62 +325,20 @@ bool AdvSdAccessRequestEnable(bool idle) {
   const SdAccessEnableInput input{
       .cardMounted = IsSdCardMounted(),
       .usbEnumerated = AdvUsbDeviceEnumerated(),
-      .idle = idle,
+      .idle = true,
   };
   const bool requested = policy.RequestEnable(input);
   if (requested) {
     reconciliationPending = true;
-    reconciliationSaveActive = false;
-    reconciliationSavePrefix.clear();
     hostWriteObserved = false;
     mscHostSeen = false;
     usbHostDetached = false;
     transportUnplugged = false;
     pendingEjectValid = false;
-    lastError = 0;
     transitionStartedTick = xTaskGetTickCount();
   }
   Unlock();
   return requested;
-}
-
-bool AdvSdAccessAuthorizeReconciliationSave(const char *projectName) {
-  if (projectName == nullptr || projectName[0] == '\0' ||
-      std::strcmp(projectName, ".") == 0 ||
-      std::strcmp(projectName, "..") == 0 ||
-      std::strpbrk(projectName, "/\\:") != nullptr) {
-    return false;
-  }
-
-  FileSystemPath::PathString prefix;
-  if (!FileSystemPath::JoinPath("/projects", projectName, prefix)) {
-    return false;
-  }
-
-  Lock();
-  if (!reconciliationPending || policy.state() != SdAccessState::Local) {
-    Unlock();
-    return false;
-  }
-  reconciliationSavePrefix = prefix;
-  ++reconciliationSaveGeneration;
-  if (reconciliationSaveGeneration == 0) {
-    ++reconciliationSaveGeneration;
-  }
-  reconciliationSaveActive = true;
-  Unlock();
-  return true;
-}
-
-void AdvSdAccessClearReconciliationSave(void) {
-  Lock();
-  reconciliationSaveActive = false;
-  ++reconciliationSaveGeneration;
-  if (reconciliationSaveGeneration == 0) {
-    ++reconciliationSaveGeneration;
-  }
-  reconciliationSavePrefix.clear();
-  Unlock();
 }
 
 void AdvSdAccessService(void) {
@@ -407,7 +351,7 @@ void AdvSdAccessService(void) {
   }
   Unlock();
   if (criticalRequested) {
-    if (syncLocal && AdvSdAccessLocalIdle() && AdvSdAccessUsbIdle()) {
+    if (syncLocal && LocalIdle() && UsbIdle()) {
       (void)SD_RawSync();
     }
     if (tud_inited()) {
@@ -455,26 +399,7 @@ void AdvSdAccessService(void) {
           policy.state() == SdAccessState::Recovery && policy.cardPresent();
       pendingEjectValid = false;
       Unlock();
-      SetError(6);
     }
-    return;
-  }
-
-  Lock();
-  const bool invalidateLocal =
-      state == SdAccessState::Local && localInvalidationPending;
-  Unlock();
-  if (invalidateLocal) {
-    if (!AdvSdAccessLocalOperationsIdle() || !AdvSdAccessUsbIdle()) {
-      return;
-    }
-    UnmountSdCard();
-    InvalidateLocalFiles();
-    Lock();
-    localInvalidationPending = false;
-    recoveryInsertPending = false;
-    Unlock();
-    appwindow_set_sdcard_present(false);
     return;
   }
 
@@ -484,17 +409,15 @@ void AdvSdAccessService(void) {
       (void)RollbackBeforeHostAccess();
       return;
     }
-    if (!AdvSdAccessLocalIdle()) {
+    if (!LocalIdle()) {
       const TickType_t elapsed = xTaskGetTickCount() - transitionStartedTick;
       if (elapsed >= pdMS_TO_TICKS(kPrepareTimeoutMs)) {
         // No unmount or personality change has happened yet, so the existing
         // handles can remain valid and local operation may resume.
         Lock();
-        const bool restored = policy.RollbackPreparation(true);
-        if (restored) {
+        if (policy.RollbackPreparation(true)) {
           reconciliationPending = false;
         }
-        lastError = restored ? 1 : 5;
         Unlock();
       }
       return;
@@ -504,7 +427,6 @@ void AdvSdAccessService(void) {
     WORD sectorSize = 0;
     if (SD_RawGeometry(&sectorCount, &sectorSize) != RES_OK ||
         sectorSize != kMscSectorSize || sectorCount == 0) {
-      SetError(2);
       (void)RollbackBeforeHostAccess();
       return;
     }
@@ -520,18 +442,15 @@ void AdvSdAccessService(void) {
       mscBlockSize = sectorSize;
       mscWritable = ADV_USB_MSC_WRITE_ENABLED != 0;
       mscRemovalProhibited = false;
-      mscPersonality = true;
     }
     Unlock();
     if (!exporting) {
-      SetError(3);
       (void)RollbackBeforeHostAccess();
       return;
     }
 
     UnmountSdCard();
     if (!RestartUsbPersonality(true)) {
-      SetError(7);
       (void)RollbackBeforeHostAccess();
     }
     return;
@@ -539,7 +458,6 @@ void AdvSdAccessService(void) {
   case SdAccessState::Exporting: {
     const TickType_t elapsed = xTaskGetTickCount() - transitionStartedTick;
     if (elapsed >= pdMS_TO_TICKS(kEnumerationTimeoutMs) && !mscHostSeen) {
-      SetError(8);
       (void)RollbackBeforeHostAccess();
     }
     return;
@@ -549,7 +467,7 @@ void AdvSdAccessService(void) {
     // a confirmed eject, a safe detach recovery, or a card event can return.
     return;
   case SdAccessState::Returning: {
-    if (!AdvSdAccessUsbIdle()) {
+    if (!UsbIdle()) {
       return;
     }
     const bool personalityRestored = RestartUsbPersonality(false);
@@ -557,12 +475,9 @@ void AdvSdAccessService(void) {
     Lock();
     mscHostSeen = false;
     pendingEjectValid = false;
-    const bool returned = policy.MarkReturned(mounted);
-    // Reconciliation remains pending until the application has fingerprinted
-    // both project versions and config, even for a read-only host session.
-    if (!returned) {
-      lastError = 9;
-    }
+    (void)policy.MarkReturned(mounted);
+    // Reconciliation remains pending until the application has reloaded the
+    // project, even for a read-only host session.
     Unlock();
     appwindow_set_sdcard_present(mounted);
     return;
@@ -573,7 +488,7 @@ void AdvSdAccessService(void) {
       recoveryInsertPending = true;
     }
     Unlock();
-    if (!AdvSdAccessLocalOperationsIdle() || !AdvSdAccessUsbIdle()) {
+    if (!LocalOperationsIdle() || !UsbIdle()) {
       return;
     }
 
@@ -601,7 +516,6 @@ void AdvSdAccessService(void) {
 
     if (mscPersonality) {
       if (!RestartUsbPersonality(false)) {
-        SetError(12);
         return;
       }
       Lock();
@@ -613,9 +527,6 @@ void AdvSdAccessService(void) {
     // Abandon any remaining FIL objects only after all users have drained.
     UnmountSdCard();
     InvalidateLocalFiles();
-    Lock();
-    localInvalidationPending = false;
-    Unlock();
 
     if (recoveryInsertPending) {
       const bool mounted = ReinitializeSdCard();
@@ -625,13 +536,12 @@ void AdvSdAccessService(void) {
       const bool recovered = policy.ResetAfterRecovery(mounted);
       if (recovered && mounted) {
         // A recovered mount is not reconciliation: the application must still
-        // compare the saved fingerprints before any automatic write or load.
+        // reload the project before any automatic write resumes.
         mscHostSeen = false;
       }
       reconnectNormal = recovered && mounted && !mscPersonality;
       Unlock();
       appwindow_set_sdcard_present(mounted);
-      SetError(recovered ? 0 : 13);
       if (reconnectNormal && tud_inited()) {
         (void)tud_connect();
       }
@@ -650,8 +560,6 @@ void AdvSdAccessCriticalShutdown(void) {
       policy.LocalAdmission() && !mscHostSeen && !hostWriteObserved;
   policy.Fail();
   reconciliationPending = true;
-  reconciliationSaveActive = false;
-  reconciliationSavePrefix.clear();
   pendingEjectValid = false;
   criticalShutdownComplete = false;
   criticalShutdownRequested = true;
@@ -674,7 +582,6 @@ void AdvSdAccessGetSnapshot(AdvSdAccessSnapshot *snapshot) {
   snapshot->state = static_cast<AdvSdAccessState>(policy.state());
   snapshot->cardGeneration = policy.cardGeneration();
   snapshot->usbSession = policy.usbSession();
-  snapshot->transportEpoch = policy.transportEpoch();
   snapshot->localOperations = localOperations;
   snapshot->localHandles = localHandles;
   snapshot->usbOperations = usbOperations;
@@ -687,115 +594,23 @@ void AdvSdAccessGetSnapshot(AdvSdAccessSnapshot *snapshot) {
   Unlock();
 }
 
-bool AdvSdAccessLocalOperationBegin(bool cleanup) {
+bool AdvSdAccessLocalOperationBegin(bool write, bool cleanup) {
   Lock();
-  // Read-only cleanup remains useful during reconciliation. Writable handle
-  // cleanup is handled by AdvSdAccessLocalOperationBeginForHandle(), which
-  // receives the handle's write property.
-  const bool allowed =
-      cleanup ? (policy.LocalAdmission() || policy.CleanupAdmission())
-              : StrictWriteAdmissionLocked();
-  if (allowed && localOperations != std::numeric_limits<uint32_t>::max()) {
-    ++localOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
-  Unlock();
-  return allowed;
-}
-
-bool AdvSdAccessLocalWriteOperationBegin(void) {
-  Lock();
-  const bool allowed = WriteAdmissionLocked();
-  if (allowed && localOperations != std::numeric_limits<uint32_t>::max()) {
-    ++localOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
-  Unlock();
-  return allowed;
-}
-
-bool AdvSdAccessLocalWriteOperationBeginForPath(const char *path) {
-  FileSystemPath::PathString normalized;
-  const bool normalizedOk = FileSystemPath::NormalizePath(path, normalized);
-
-  Lock();
-  bool allowed = WriteAdmissionLocked();
-  if (!allowed && reconciliationPending && policy.LocalAdmission() &&
-      normalizedOk) {
-    allowed = ReconciliationPathAllowedLocked(normalized);
-  }
-  if (allowed && localOperations != std::numeric_limits<uint32_t>::max()) {
-    ++localOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
-  Unlock();
-  return allowed;
-}
-
-uint32_t AdvSdAccessLocalWritePathGeneration(const char *path) {
-  FileSystemPath::PathString normalized;
-  if (!FileSystemPath::NormalizePath(path, normalized)) {
-    return 0;
-  }
-  Lock();
-  const bool allowed = reconciliationPending && policy.LocalAdmission() &&
-                       ReconciliationPathAllowedLocked(normalized);
-  const uint32_t generation = allowed ? reconciliationSaveGeneration : 0;
-  Unlock();
-  return generation;
-}
-
-bool AdvSdAccessLocalOperationBeginForHandle(bool cleanup, bool write,
-                                             uint32_t generation) {
-  Lock();
-  const bool permitted = reconciliationSaveActive &&
-                         reconciliationSaveGeneration == generation &&
-                         generation != 0 && policy.LocalAdmission();
-  bool allowed = permitted;
+  bool allowed = false;
   if (cleanup && !write) {
     // Closing or syncing a read-only object does not modify the volume and
-    // must remain possible while the user inspects host changes.
-    allowed = allowed || policy.LocalAdmission() || policy.CleanupAdmission();
+    // must remain possible during draining and reconciliation.
+    allowed = policy.LocalAdmission() || policy.CleanupAdmission();
   } else if (cleanup && write) {
     // Preparation may drain writable objects before the host owns the card.
-    // After return, a writable close/sync is a write and needs the normal
-    // local gate or the explicit Save As permit above.
-    allowed = allowed || policy.state() == SdAccessState::Preparing ||
-              (policy.LocalAdmission() && !reconciliationPending);
-  } else {
     allowed =
-        allowed || (write ? WriteAdmissionLocked() : policy.LocalAdmission());
+        policy.state() == SdAccessState::Preparing || WriteAdmissionLocked();
+  } else {
+    allowed = write ? WriteAdmissionLocked() : policy.LocalAdmission();
   }
-  if (allowed && localOperations != std::numeric_limits<uint32_t>::max()) {
-    ++localOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
+  const bool acquired = TryAcquireOpLocked(localOperations, allowed);
   Unlock();
-  return allowed;
-}
-
-bool AdvSdAccessLocalOperationBeginForPreparation(void) {
-  Lock();
-  // This is the read-side filesystem admission path. Preparing is a draining
-  // state, not permission for new application I/O; only cleanup operations
-  // and operations already admitted before the transition may continue.
-  const bool allowed = policy.LocalAdmission();
-  if (allowed && localOperations != std::numeric_limits<uint32_t>::max()) {
-    ++localOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
-  Unlock();
-  return allowed;
+  return acquired;
 }
 
 bool AdvSdAccessLocalAdmission(void) {
@@ -807,7 +622,7 @@ bool AdvSdAccessLocalAdmission(void) {
 
 bool AdvSdAccessLocalWriteAdmission(void) {
   Lock();
-  const bool allowed = StrictWriteAdmissionLocked();
+  const bool allowed = WriteAdmissionLocked();
   Unlock();
   return allowed;
 }
@@ -826,8 +641,6 @@ bool AdvSdAccessAcknowledgeReconciliation(void) {
     return false;
   }
   reconciliationPending = false;
-  reconciliationSaveActive = false;
-  reconciliationSavePrefix.clear();
   mscHostSeen = false;
   hostWriteObserved = false;
   usbHostDetached = false;
@@ -842,20 +655,6 @@ void AdvSdAccessLocalOperationEnd(void) {
     --localOperations;
   }
   Unlock();
-}
-
-bool AdvSdAccessLocalIdle(void) {
-  Lock();
-  const bool idle = localOperations == 0 && localHandles == 0;
-  Unlock();
-  return idle;
-}
-
-bool AdvSdAccessLocalOperationsIdle(void) {
-  Lock();
-  const bool idle = localOperations == 0;
-  Unlock();
-  return idle;
 }
 
 void AdvSdAccessLocalHandlesInvalidated(void) {
@@ -880,70 +679,19 @@ void AdvSdAccessLocalHandleClosed(void) {
   Unlock();
 }
 
-bool AdvSdAccessUsbOperationBegin(void) {
+void AdvSdAccessCardRemoved(void) {
   Lock();
-  const bool allowed = policy.UsbTransferAdmission() && mscPersonality;
-  if (allowed && usbOperations != std::numeric_limits<uint32_t>::max()) {
-    ++usbOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
-  Unlock();
-  return allowed;
-}
-
-bool AdvSdAccessUsbOperationBeginForEject(void) {
-  Lock();
-  const bool allowed = policy.UsbAdmission() && mscPersonality;
-  if (allowed && usbOperations != std::numeric_limits<uint32_t>::max()) {
-    ++usbOperations;
-  } else if (allowed) {
-    Unlock();
-    return false;
-  }
-  Unlock();
-  return allowed;
-}
-
-void AdvSdAccessUsbOperationEnd(void) {
-  Lock();
-  if (usbOperations != 0) {
-    --usbOperations;
-  }
-  Unlock();
-}
-
-bool AdvSdAccessUsbIdle(void) {
-  Lock();
-  const bool callbacksIdle = usbOperations == 0;
-  const bool mscActive = mscPersonality && tud_inited();
-  Unlock();
-  // A callback can return while TinyUSB still owns the data/status transfer.
-  // Wait for the BOT command lifecycle as well as our callback count before
-  // restarting USB or remounting the card.
-  return callbacksIdle && (!mscActive || !tud_msc_is_busy());
-}
-
-bool AdvSdAccessCardRemoved(void) {
-  Lock();
-  const bool wasLocal = policy.state() == SdAccessState::Local;
   policy.CardRemoved();
-  localInvalidationPending = true;
   pendingEjectValid = false;
   recoveryInsertPending = false;
   Unlock();
-  SetError(wasLocal ? 0 : 10);
-  // The controller now owns unmount and stale-handle invalidation for both
-  // local and exported sessions.
-  return true;
 }
 
 bool AdvSdAccessCardInserted(void) {
   Lock();
   const auto state = policy.state();
-  if (state == SdAccessState::Local && !localInvalidationPending &&
-      localOperations == 0 && localHandles == 0) {
+  if (state == SdAccessState::Local && localOperations == 0 &&
+      localHandles == 0) {
     policy.CardInserted();
     Unlock();
     return false;
@@ -958,7 +706,6 @@ bool AdvSdAccessCardInserted(void) {
   recoveryInsertPending = true;
   pendingEjectValid = false;
   Unlock();
-  SetError(11);
   return true;
 }
 
@@ -978,7 +725,6 @@ void AdvSdAccessUsbMounted(void) {
 }
 
 void AdvSdAccessUsbUnmounted(void) {
-  bool unconfirmedEject = false;
   Lock();
   usbHostDetached = true;
   if (policy.state() == SdAccessState::Exported ||
@@ -989,15 +735,11 @@ void AdvSdAccessUsbUnmounted(void) {
       policy.Fail();
       recoveryInsertPending = policy.cardPresent();
       pendingEjectValid = false;
-      unconfirmedEject = true;
     } else {
       (void)policy.SetUsbReady(false);
     }
   }
   Unlock();
-  if (unconfirmedEject) {
-    SetError(14);
-  }
 }
 
 void AdvSdAccessTransportReset(void) {
@@ -1214,12 +956,3 @@ extern "C" void tud_msc_scsi_complete_cb(uint8_t lun,
 }
 
 extern "C" uint8_t tud_msc_get_maxlun_cb(void) { return 1; }
-
-extern "C" void tud_msc_read10_complete_cb(uint8_t lun) {
-  UsbOperationScope operation(true);
-  (void)lun;
-}
-extern "C" void tud_msc_write10_complete_cb(uint8_t lun) {
-  UsbOperationScope operation(true);
-  (void)lun;
-}

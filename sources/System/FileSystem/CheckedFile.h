@@ -162,16 +162,6 @@ struct FileFingerprint {
   uint64_t hash = 0;
 };
 
-inline bool SameFileFingerprint(const FileFingerprint &left,
-                                const FileFingerprint &right) {
-  if (left.status == FileFingerprintStatus::Unreadable ||
-      right.status == FileFingerprintStatus::Unreadable) {
-    return false;
-  }
-  return left.status == right.status && left.size == right.size &&
-         left.hash == right.hash;
-}
-
 // Fingerprint a file without using timestamps or allocating a file-sized
 // buffer. A failed existence check is resolved with a paged parent listing so
 // an I/O error is not mistaken for a missing file.

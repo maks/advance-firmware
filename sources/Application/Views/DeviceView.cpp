@@ -125,7 +125,7 @@ static void UsbDiskCallback(View &v, ModalView &dialog) {
   }
   AppWindow *app = AppWindow::GetInstance();
   if (app == nullptr || !app->PrepareForUsbDiskAccess() ||
-      !AdvSdAccessRequestEnable(true)) {
+      !AdvSdAccessRequestEnable()) {
     if (app != nullptr && !AdvSdAccessReconciliationPending()) {
       app->CancelUsbDiskPreparation();
     }

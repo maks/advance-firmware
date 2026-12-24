@@ -78,7 +78,8 @@ namespace {
 #if defined(ADV)
 class SdAccessOperationScope {
 public:
-  SdAccessOperationScope() : active_(AdvSdAccessLocalOperationBegin(false)) {}
+  SdAccessOperationScope()
+      : active_(AdvSdAccessLocalOperationBegin(true, false)) {}
   ~SdAccessOperationScope() {
     if (active_) {
       AdvSdAccessLocalOperationEnd();
@@ -402,42 +403,11 @@ bool AppWindow::PrepareForUsbDiskAccess() {
     return false;
   }
 
-  auto fs = FileSystem::GetInstance();
-  FileSystemPath::PathString projectPath;
-  FileSystemPath::PathString explicitPath;
-  FileSystemPath::PathString autoSavePath;
-  if (fs == nullptr ||
-      !FileSystemPath::JoinPath(PROJECTS_DIR, projectName_, projectPath) ||
-      !FileSystemPath::JoinPath(projectPath.c_str(), PROJECT_DATA_FILE,
-                                explicitPath) ||
-      !FileSystemPath::JoinPath(projectPath.c_str(), AUTO_SAVE_FILENAME,
-                                autoSavePath)) {
-    SampleStreamService::Resume();
-    return false;
-  }
-
-  ProjectReconciliation::ProjectSnapshot snapshot{};
-  ProjectReconciliation::CaptureBefore(
-      fs, explicitPath.c_str(), autoSavePath.c_str(), "/.config.xml", snapshot);
-  snapshot.activeAutosave = snapshot.autosaveBefore.status ==
-                            CheckedFile::FileFingerprintStatus::Present;
-  const auto unreadable = [](const CheckedFile::FileFingerprint &file) {
-    return file.status == CheckedFile::FileFingerprintStatus::Unreadable;
-  };
-  if (unreadable(snapshot.explicitBefore) ||
-      unreadable(snapshot.autosaveBefore) ||
-      unreadable(snapshot.configBefore)) {
-    Trace::Error("APPWINDOW: Could not fingerprint USB export state");
-    SampleStreamService::Resume();
-    return false;
-  }
-
   AdvSdAccessSnapshot sdSnapshot;
   AdvSdAccessGetSnapshot(&sdSnapshot);
-  usbDiskSnapshot_ = snapshot;
   usbDiskProjectName_ = projectName_;
   usbDiskCardGeneration_ = sdSnapshot.cardGeneration;
-  usbDiskSnapshotValid_ = true;
+  usbDiskSessionActive_ = true;
   usbDiskCachesInvalidated_ = false;
   usbDiskReconciliationPromptShown_ = false;
   usbDiskReloadFailed_ = false;
@@ -446,16 +416,15 @@ bool AppWindow::PrepareForUsbDiskAccess() {
 
 void AppWindow::CancelUsbDiskPreparation() {
   SampleStreamService::Resume();
-  usbDiskSnapshot_ = {};
   usbDiskProjectName_.clear();
-  usbDiskSnapshotValid_ = false;
+  usbDiskSessionActive_ = false;
   usbDiskCachesInvalidated_ = false;
   usbDiskReconciliationPromptShown_ = false;
   usbDiskReloadFailed_ = false;
 }
 
 void AppWindow::RetryUsbDiskReload() {
-  if (!usbDiskSnapshotValid_ || !AdvSdAccessReconciliationPending()) {
+  if (!usbDiskSessionActive_ || !AdvSdAccessReconciliationPending()) {
     return;
   }
   usbDiskReloadFailed_ = false;
@@ -463,7 +432,7 @@ void AppWindow::RetryUsbDiskReload() {
 }
 
 void AppWindow::ReconcileUsbDiskAfterReturn() {
-  if (!usbDiskSnapshotValid_) {
+  if (!usbDiskSessionActive_) {
     return;
   }
 
@@ -473,9 +442,8 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
     if (sdSnapshot.state == ADV_SD_ACCESS_LOCAL && sdSnapshot.cardPresent &&
         AdvSdCardMounted()) {
       SampleStreamService::Resume();
-      usbDiskSnapshot_ = {};
       usbDiskProjectName_.clear();
-      usbDiskSnapshotValid_ = false;
+      usbDiskSessionActive_ = false;
       usbDiskCachesInvalidated_ = false;
       usbDiskReconciliationPromptShown_ = false;
       usbDiskReloadFailed_ = false;
@@ -548,9 +516,8 @@ void AppWindow::ReconcileUsbDiskAfterReturn() {
     return;
   }
 
-  usbDiskSnapshot_ = {};
   usbDiskProjectName_.clear();
-  usbDiskSnapshotValid_ = false;
+  usbDiskSessionActive_ = false;
   usbDiskCachesInvalidated_ = false;
   usbDiskReconciliationPromptShown_ = false;
   usbDiskReloadFailed_ = false;
@@ -1101,8 +1068,7 @@ void AppWindow::Flush() {
   Unlock();
 };
 
-AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName,
-                                                    const char *filename) {
+AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
 
   if (Config::StartupRecoveryRequired()) {
     Trace::Error("APPWINDOW: Project load blocked pending startup recovery");
@@ -1119,8 +1085,7 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName,
   _closeProject = false;
 
   PersistencyService *persist = PersistencyService::GetInstance();
-  if (!createProjectOnLoad_ &&
-      !persist->ValidateProject(projectName, filename)) {
+  if (!createProjectOnLoad_ && !persist->ValidateProject(projectName)) {
     Trace::Error("APPWINDOW: Project preflight failed for '%s'", projectName);
     return LoadProjectResult::LOAD_FAILED;
   }
@@ -1179,7 +1144,7 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName,
   // load the projects samples
   pool->Load(projectName);
 
-  bool succeeded = (persist->Load(projectName, filename) == PERSIST_LOADED);
+  bool succeeded = (persist->Load(projectName) == PERSIST_LOADED);
   if (!succeeded) {
     Trace::Error("Failed to load project '%s'", projectName);
     project_.GetInstrumentBank()->Reset();
@@ -1463,7 +1428,7 @@ void AppWindow::AnimationUpdate() {
 #if defined(SERIAL_REPL)
   if (replUsbDiskRequest_) {
     replUsbDiskRequest_ = false;
-    if (!PrepareForUsbDiskAccess() || !AdvSdAccessRequestEnable(true)) {
+    if (!PrepareForUsbDiskAccess() || !AdvSdAccessRequestEnable()) {
       if (!AdvSdAccessReconciliationPending()) {
         CancelUsbDiskPreparation();
       }
@@ -1982,11 +1947,7 @@ void AppWindow::PowerDown(bool critical) {
   }
 
 #if defined(ADV)
-  AdvSdAccessSnapshot sdSnapshot;
-  AdvSdAccessGetSnapshot(&sdSnapshot);
-  if (sdSnapshot.state == ADV_SD_ACCESS_PREPARING ||
-      sdSnapshot.state == ADV_SD_ACCESS_EXPORTING ||
-      sdSnapshot.state == ADV_SD_ACCESS_EXPORTED) {
+  if (!AdvSdAccessLocalAdmission()) {
     if (_currentView != nullptr && !_currentView->HasModalView()) {
       MessageBox *mb = MessageBox::Create(
           *_currentView, "Eject USB disk before shutdown", MBBF_OK);
@@ -1998,14 +1959,6 @@ void AppWindow::PowerDown(bool critical) {
     if (_currentView != nullptr && !_currentView->HasModalView()) {
       MessageBox *mb = MessageBox::Create(
           *_currentView, "Review USB disk changes before shutdown", MBBF_OK);
-      _currentView->DoModal(mb);
-    }
-    return;
-  }
-  if (!AdvSdAccessLocalAdmission()) {
-    if (_currentView != nullptr && !_currentView->HasModalView()) {
-      MessageBox *mb = MessageBox::Create(
-          *_currentView, "Eject USB disk before shutdown", MBBF_OK);
       _currentView->DoModal(mb);
     }
     return;

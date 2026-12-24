@@ -14,9 +14,6 @@
 #ifndef _APP_WINDOW_H_
 #define _APP_WINDOW_H_
 
-#if defined(ADV)
-#include "Application/Persistency/ProjectReconciliation.h"
-#endif
 #include "Application/Player/SelectionResampleRequest.h"
 #include "Application/ScreenConstants.h"
 #include "Application/Views/BaseClasses/View.h"
@@ -46,8 +43,7 @@ public:
 
   enum LoadProjectResult { LOAD_FAILED = -1, LOAD_OK = 0 };
 
-  LoadProjectResult LoadProject(const char *name,
-                                const char *filename = nullptr);
+  LoadProjectResult LoadProject(const char *name);
   void CloseProject();
 
   using GUIWindow::Clear;
@@ -192,10 +188,9 @@ private:
   ColorDefinition colorIndex_;
 
 #if defined(ADV)
-  ProjectReconciliation::ProjectSnapshot usbDiskSnapshot_{};
   etl::string<MAX_PROJECT_NAME_LENGTH> usbDiskProjectName_;
   uint32_t usbDiskCardGeneration_ = 0;
-  bool usbDiskSnapshotValid_ = false;
+  bool usbDiskSessionActive_ = false;
   bool usbDiskCachesInvalidated_ = false;
   bool usbDiskReconciliationLoad_ = false;
   bool usbDiskReconciliationPromptShown_ = false;

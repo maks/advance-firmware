@@ -48,20 +48,8 @@ static BYTE fileCopyBuffer[FileCopyBufferSize]
 
 class LocalOperation {
 public:
-  explicit LocalOperation(bool cleanup = false, bool write = false,
-                          const char *writePath = nullptr,
-                          uint32_t handleGeneration = 0)
-      : active_(
-            write
-                ? (writePath != nullptr
-                       ? AdvSdAccessLocalWriteOperationBeginForPath(writePath)
-                       : AdvSdAccessLocalOperationBeginForHandle(
-                             cleanup, true, handleGeneration))
-                : (cleanup ? (handleGeneration != 0
-                                  ? AdvSdAccessLocalOperationBeginForHandle(
-                                        true, false, handleGeneration)
-                                  : AdvSdAccessLocalOperationBegin(true))
-                           : AdvSdAccessLocalOperationBeginForPreparation())) {}
+  explicit LocalOperation(bool write = false, bool cleanup = false)
+      : active_(AdvSdAccessLocalOperationBegin(write, cleanup)) {}
   ~LocalOperation() {
     if (active_) {
       AdvSdAccessLocalOperationEnd();
@@ -199,7 +187,7 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
   if (writable && FileSystem::RecoveryWriteBlocked()) {
     return FileHandle();
   }
-  LocalOperation operation(false, writable, name);
+  LocalOperation operation(writable);
   if (!operation.active()) {
     return FileHandle();
   }
@@ -218,9 +206,7 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
     return FileHandle();
   }
   taskENTER_CRITICAL();
-  const uint32_t reconciliationGeneration =
-      writable ? AdvSdAccessLocalWritePathGeneration(name) : 0;
-  wFile = filePool.create(cwd, writable, reconciliationGeneration);
+  wFile = filePool.create(cwd, writable);
   taskEXIT_CRITICAL();
   if (wFile == nullptr) {
     // Avoid leaking an open FATFS object when the pool is exhausted.
@@ -356,7 +342,7 @@ bool advFileSystem::DeleteFile(const char *path) {
   if (FileSystem::RecoveryWriteBlocked()) {
     return false;
   }
-  LocalOperation operation(false, true, path);
+  LocalOperation operation(true);
   if (!operation.active()) {
     return false;
   }
@@ -379,7 +365,7 @@ bool advFileSystem::DeleteDir(const char *path) {
   if (FileSystem::RecoveryWriteBlocked()) {
     return false;
   }
-  LocalOperation operation(false, true, path);
+  LocalOperation operation(true);
   if (!operation.active()) {
     return false;
   }
@@ -433,7 +419,7 @@ bool advFileSystem::makeDir(const char *path, bool pFlag) {
   if (FileSystem::RecoveryWriteBlocked()) {
     return false;
   }
-  LocalOperation operation(false, true, path);
+  LocalOperation operation(true);
   if (!operation.active()) {
     return false;
   }
@@ -473,7 +459,7 @@ bool advFileSystem::CopyFile(const char *srcFilename,
   if (FileSystem::RecoveryWriteBlocked()) {
     return false;
   }
-  LocalOperation operation(false, true, destFilename);
+  LocalOperation operation(true);
   if (!operation.active()) {
     return false;
   }
@@ -520,11 +506,8 @@ bool advFileSystem::MoveFile(const char *srcFilename,
   if (FileSystem::RecoveryWriteBlocked()) {
     return false;
   }
-  LocalOperation operation(false, true, destFilename);
-  return operation.active() &&
-         (!AdvSdAccessReconciliationPending() ||
-          AdvSdAccessLocalWritePathGeneration(srcFilename) != 0) &&
-         f_rename(srcFilename, destFilename) == FR_OK;
+  LocalOperation operation(true);
+  return operation.active() && f_rename(srcFilename, destFilename) == FR_OK;
 }
 
 bool advFileSystem::GetFreeSpaceBytes(const char *path, uint64_t &bytes) {
@@ -559,10 +542,8 @@ bool advFileSystem::RenameDir(const char *srcPath, const char *destPath) {
   if (FileSystem::RecoveryWriteBlocked()) {
     return false;
   }
-  LocalOperation operation(false, true, destPath);
-  if (!operation.active() ||
-      (AdvSdAccessReconciliationPending() &&
-       AdvSdAccessLocalWritePathGeneration(srcPath) == 0)) {
+  LocalOperation operation(true);
+  if (!operation.active()) {
     return false;
   }
   if (srcPath == nullptr || destPath == nullptr || exists(destPath)) {
@@ -575,11 +556,10 @@ bool advFileSystem::RenameDir(const char *srcPath, const char *destPath) {
   return f_rename(srcPath, destPath) == FR_OK;
 }
 
-PI_File::PI_File(FIL file, bool writable, uint32_t reconciliationGeneration)
+PI_File::PI_File(FIL file, bool writable)
     : file_(file), isOpen_(true), writable_(writable), writeFailed_(false),
-      closeFailed_(false), finalizationFailed_(false),
-      reconciliationGeneration_(reconciliationGeneration),
-      operationError_(FR_OK), nextActive_(activeFiles) {
+      closeFailed_(false), finalizationFailed_(false), operationError_(FR_OK),
+      nextActive_(activeFiles) {
   activeFiles = this;
 }
 
@@ -630,8 +610,7 @@ void PI_File::Seek(long offset, int whence) {
     operationError_ = FR_NOT_READY;
     return;
   }
-  LocalOperation operation(false, writable_, nullptr,
-                           reconciliationGeneration_);
+  LocalOperation operation(writable_);
   if (!operation.active()) {
     operationError_ = FR_NOT_READY;
     return;
@@ -683,7 +662,7 @@ int PI_File::Write(const void *ptr, int size, int nmemb) {
     operationError_ = FR_NOT_READY;
     return -1;
   }
-  LocalOperation operation(false, true, nullptr, reconciliationGeneration_);
+  LocalOperation operation(true);
   if (!operation.active()) {
     operationError_ = FR_NOT_READY;
     return -1;
@@ -730,8 +709,7 @@ bool PI_File::Seek64(uint64_t offset, int whence) {
     operationError_ = FR_NOT_READY;
     return false;
   }
-  LocalOperation operation(false, writable_, nullptr,
-                           reconciliationGeneration_);
+  LocalOperation operation(writable_);
   if (!operation.active()) {
     operationError_ = FR_NOT_READY;
     return false;
@@ -778,7 +756,7 @@ bool PI_File::Close() {
     operationError_ = FR_NOT_READY;
     return false;
   }
-  LocalOperation operation(true, writable_, nullptr, reconciliationGeneration_);
+  LocalOperation operation(writable_, true);
   if (!operation.active()) {
     operationError_ = FR_NOT_READY;
     return false;
@@ -805,7 +783,7 @@ bool PI_File::Sync() {
     operationError_ = FR_NOT_READY;
     return false;
   }
-  LocalOperation operation(true, writable_, nullptr, reconciliationGeneration_);
+  LocalOperation operation(writable_, true);
   if (!operation.active()) {
     operationError_ = FR_NOT_READY;
     return false;
@@ -829,7 +807,7 @@ bool PI_File::Finalize() {
     finalizationFailed_ = true;
     return false;
   }
-  LocalOperation operation(true, writable_, nullptr, reconciliationGeneration_);
+  LocalOperation operation(writable_, true);
   if (!operation.active()) {
     finalizationFailed_ = true;
     return false;

@@ -347,8 +347,7 @@ void pumpUSBMidiTxQueue() {
   }
 }
 
-bool usbSetMscPersonality(bool msc) {
-  (void)msc; // The controller owns the stable descriptor selection.
+bool usbRestartDeviceStack(void) {
   if (tuh_inited()) {
     return false;
   }

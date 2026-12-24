@@ -29,7 +29,6 @@ typedef struct {
   AdvSdAccessState state;
   uint32_t cardGeneration;
   uint32_t usbSession;
-  uint32_t transportEpoch;
   uint32_t localOperations;
   uint32_t localHandles;
   uint32_t usbOperations;
@@ -43,40 +42,26 @@ typedef struct {
 
 // Request is only a transition request. The USB task performs the actual
 // quiesce, unmount, personality switch and remount in AdvSdAccessService().
-bool AdvSdAccessRequestEnable(bool idle);
+bool AdvSdAccessRequestEnable(void);
 void AdvSdAccessService(void);
 void AdvSdAccessCriticalShutdown(void);
 void AdvSdAccessGetSnapshot(AdvSdAccessSnapshot *snapshot);
 
-bool AdvSdAccessLocalOperationBegin(bool cleanup);
-bool AdvSdAccessLocalOperationBeginForPreparation(void);
-bool AdvSdAccessLocalWriteOperationBegin(void);
-bool AdvSdAccessLocalWriteOperationBeginForPath(const char *path);
-uint32_t AdvSdAccessLocalWritePathGeneration(const char *path);
-bool AdvSdAccessLocalOperationBeginForHandle(bool cleanup, bool write,
-                                             uint32_t generation);
-bool AdvSdAccessAuthorizeReconciliationSave(const char *projectName);
-void AdvSdAccessClearReconciliationSave(void);
+bool AdvSdAccessLocalOperationBegin(bool write, bool cleanup);
 bool AdvSdAccessLocalAdmission(void);
 bool AdvSdAccessLocalWriteAdmission(void);
 bool AdvSdAccessReconciliationPending(void);
 bool AdvSdAccessAcknowledgeReconciliation(void);
 void AdvSdAccessLocalOperationEnd(void);
-bool AdvSdAccessLocalIdle(void);
-bool AdvSdAccessLocalOperationsIdle(void);
 void AdvSdAccessLocalHandlesInvalidated(void);
 void AdvSdAccessLocalHandleOpened(void);
 void AdvSdAccessLocalHandleClosed(void);
 
-bool AdvSdAccessUsbOperationBegin(void);
-bool AdvSdAccessUsbOperationBeginForEject(void);
-void AdvSdAccessUsbOperationEnd(void);
-bool AdvSdAccessUsbIdle(void);
-
+// The controller owns unmount and stale-handle invalidation on card removal.
+void AdvSdAccessCardRemoved(void);
 // Return true when the card event was consumed by the ownership controller.
-// The GUI card handler must not unmount or deinitialize the SD peripheral in
+// The GUI card handler must not mount or reinitialize the SD peripheral in
 // that case.
-bool AdvSdAccessCardRemoved(void);
 bool AdvSdAccessCardInserted(void);
 void AdvSdAccessUsbMounted(void);
 void AdvSdAccessUsbUnmounted(void);

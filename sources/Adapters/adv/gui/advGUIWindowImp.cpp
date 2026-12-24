@@ -281,12 +281,7 @@ void advGUIWindowImp::ProcessEvent(Event &event) {
     if (player != nullptr) {
       player->Stop();
     }
-    const bool ownedByController = AdvSdAccessCardRemoved();
-    if (!ownedByController) {
-      UnmountSdCard();
-      FATFS_UnLinkDriver(SDPath);
-      HAL_SD_DeInit(&hsd1);
-    }
+    AdvSdAccessCardRemoved();
     appwindow_set_sdcard_present(false);
   } break;
   case CHARGER_INT_EVENT: {

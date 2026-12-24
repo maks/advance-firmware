@@ -436,48 +436,49 @@ bool PersistencyService::Exists(const char *projectName) {
   return fs->exists(projectFilePath.c_str());
 }
 
-PersistencyResult PersistencyService::Load(const char *projectName,
-                                           const char *filename) {
+namespace {
+bool ResolveProjectDataPath(const char *projectName,
+                            FileSystemPath::PathString &outPath,
+                            bool *outUseAutosave = nullptr) {
   if (!ValidProjectName(projectName)) {
-    return PERSIST_LOAD_FAILED;
+    return false;
   }
-  etl::string<128> autoSavePath(PROJECTS_DIR);
-  autoSavePath.append("/");
-  autoSavePath.append(projectName);
-  autoSavePath.append("/");
-  autoSavePath.append(AUTO_SAVE_FILENAME);
 
-  etl::string<128> explicitPath(PROJECTS_DIR);
-  explicitPath.append("/");
-  explicitPath.append(projectName);
-  explicitPath.append("/");
-  explicitPath.append(PROJECT_DATA_FILE);
-
+  FileSystemPath::PathString projectDir;
+  FileSystemPath::PathString autoSavePath;
+  FileSystemPath::PathString explicitPath;
   auto fs = FileSystem::GetInstance();
   if (fs == nullptr ||
-      CheckedFile::HasReplacementSidecars(fs, explicitPath.c_str()) ||
+      !FileSystemPath::JoinPath(PROJECTS_DIR, projectName, projectDir) ||
+      !FileSystemPath::JoinPath(projectDir.c_str(), AUTO_SAVE_FILENAME,
+                                autoSavePath) ||
+      !FileSystemPath::JoinPath(projectDir.c_str(), PROJECT_DATA_FILE,
+                                explicitPath)) {
+    return false;
+  }
+
+  if (CheckedFile::HasReplacementSidecars(fs, explicitPath.c_str()) ||
       CheckedFile::HasReplacementSidecars(fs, autoSavePath.c_str())) {
     Trace::Error("PERSISTENCYSERVICE: Replacement candidates require recovery");
-    return PERSIST_LOAD_FAILED;
+    return false;
   }
 
-  const char *selectedFilename = filename;
-  if (selectedFilename == nullptr) {
-    selectedFilename = fs->exists(autoSavePath.c_str()) ? AUTO_SAVE_FILENAME
-                                                        : PROJECT_DATA_FILE;
-  } else if (std::strcmp(selectedFilename, PROJECT_DATA_FILE) != 0 &&
-             std::strcmp(selectedFilename, AUTO_SAVE_FILENAME) != 0) {
+  const bool useAutosave = fs->exists(autoSavePath.c_str());
+  if (outUseAutosave != nullptr) {
+    *outUseAutosave = useAutosave;
+  }
+  outPath = useAutosave ? autoSavePath : explicitPath;
+  return true;
+}
+} // namespace
+
+PersistencyResult PersistencyService::Load(const char *projectName) {
+  FileSystemPath::PathString projectFilePath;
+  bool useAutosave = false;
+  if (!ResolveProjectDataPath(projectName, projectFilePath, &useAutosave)) {
     return PERSIST_LOAD_FAILED;
   }
-  const bool useAutosave =
-      std::strcmp(selectedFilename, AUTO_SAVE_FILENAME) == 0;
   Trace::Log("PERSISTENCYSERVICE", "using autosave: %b", useAutosave);
-
-  etl::string<128> projectFilePath(PROJECTS_DIR);
-  projectFilePath.append("/");
-  projectFilePath.append(projectName);
-  projectFilePath.append("/");
-  projectFilePath.append(selectedFilename);
 
   PersistencyDocument doc;
   if (!doc.Load(projectFilePath.c_str()))
@@ -506,44 +507,11 @@ PersistencyResult PersistencyService::Load(const char *projectName,
   return PERSIST_LOADED;
 };
 
-bool PersistencyService::ValidateProject(const char *projectName,
-                                         const char *filename) {
-  if (!ValidProjectName(projectName)) {
+bool PersistencyService::ValidateProject(const char *projectName) {
+  FileSystemPath::PathString projectFilePath;
+  if (!ResolveProjectDataPath(projectName, projectFilePath)) {
     return false;
   }
-
-  FileSystemPath::PathString autoSavePath(PROJECTS_DIR);
-  autoSavePath.append("/");
-  autoSavePath.append(projectName);
-  autoSavePath.append("/");
-  autoSavePath.append(AUTO_SAVE_FILENAME);
-
-  FileSystemPath::PathString explicitPath(PROJECTS_DIR);
-  explicitPath.append("/");
-  explicitPath.append(projectName);
-  explicitPath.append("/");
-  explicitPath.append(PROJECT_DATA_FILE);
-
-  auto fs = FileSystem::GetInstance();
-  if (fs == nullptr ||
-      CheckedFile::HasReplacementSidecars(fs, explicitPath.c_str()) ||
-      CheckedFile::HasReplacementSidecars(fs, autoSavePath.c_str())) {
-    return false;
-  }
-
-  const char *selectedFilename = filename;
-  if (selectedFilename == nullptr) {
-    selectedFilename = fs->exists(autoSavePath.c_str()) ? AUTO_SAVE_FILENAME
-                                                        : PROJECT_DATA_FILE;
-  } else if (std::strcmp(selectedFilename, PROJECT_DATA_FILE) != 0 &&
-             std::strcmp(selectedFilename, AUTO_SAVE_FILENAME) != 0) {
-    return false;
-  }
-  FileSystemPath::PathString projectFilePath(PROJECTS_DIR);
-  projectFilePath.append("/");
-  projectFilePath.append(projectName);
-  projectFilePath.append("/");
-  projectFilePath.append(selectedFilename);
 
   PersistencyDocument doc;
   if (!doc.Load(projectFilePath.c_str()) || !doc.FirstChild() ||
