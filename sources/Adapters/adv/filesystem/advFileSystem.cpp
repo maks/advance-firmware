@@ -15,14 +15,21 @@
 #include "Externals/etl/include/etl/string_utilities.h"
 #include "FileHandle.h"
 #include "FreeRTOS.h"
+#include "System/FileSystem/FileSystemMath.h"
 #include "System/FileSystem/PathUtils.h"
 #include "task.h"
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 
 FATFS SDFatFS;
 char SDPath[4];
+
+static_assert(sizeof(FSIZE_t) == sizeof(uint64_t),
+              "exFAT requires 64-bit FatFs file sizes");
+static_assert(sizeof(LBA_t) == sizeof(uint32_t),
+              "Advance cards in scope require 32-bit LBAs");
 
 static etl::pool<PI_File, FF_FS_LOCK> filePool;
 
@@ -71,6 +78,14 @@ advFileSystem::advFileSystem() {
   //    Trace::Log("FILESYSTEM", "No SD Card present");
   //    return;
   //  }
+}
+
+bool advFileSystem::isExFat() {
+#if FF_FS_EXFAT
+  return SDFatFS.fs_type == FS_EXFAT;
+#else
+  return false;
+#endif
 }
 
 FileHandle advFileSystem::Open(const char *name, const char *mode) {
@@ -374,7 +389,14 @@ bool advFileSystem::GetFreeSpaceBytes(const char *path, uint64_t &bytes) {
     bytes = 0;
     return false;
   }
-  bytes = static_cast<uint64_t>(freeClusters) * filesystem->csize * 512ULL;
+  const uint64_t bytesPerCluster =
+      static_cast<uint64_t>(filesystem->csize) * 512ULL;
+  if (bytesPerCluster == 0 ||
+      freeClusters > std::numeric_limits<uint64_t>::max() / bytesPerCluster) {
+    bytes = 0;
+    return false;
+  }
+  bytes = static_cast<uint64_t>(freeClusters) * bytesPerCluster;
   return true;
 }
 
@@ -417,20 +439,22 @@ int PI_File::Read(void *ptr, int size) {
 }
 
 void PI_File::Seek(long offset, int whence) {
-  FRESULT res;
-  UNUSED(res);
-  switch (whence) {
-  case SEEK_SET:
-    res = f_lseek(&file_, offset);
-    break;
-  case SEEK_CUR:
-    res = f_lseek(&file_, f_tell(&file_) + offset);
-    break;
-  case SEEK_END:
-    res = f_lseek(&file_, f_size(&file_));
-    break;
-  default:
-    Trace::Error("Invalid seek whence: %s", whence);
+  if (!isOpen_) {
+    return;
+  }
+
+  uint64_t target = 0;
+  if (!FileSystemMath::ResolveSignedSeek(f_tell(&file_), f_size(&file_),
+                                         static_cast<int64_t>(offset), whence,
+                                         target) ||
+      target > static_cast<uint64_t>(std::numeric_limits<FSIZE_t>::max())) {
+    Trace::Error("FILESYSTEM: Invalid seek offset/whence: %d", whence);
+    return;
+  }
+
+  const FRESULT res = f_lseek(&file_, static_cast<FSIZE_t>(target));
+  if (res != FR_OK || f_tell(&file_) != target) {
+    Trace::Error("FILESYSTEM: f_lseek failed err:%d", static_cast<int>(res));
   }
 }
 
@@ -454,24 +478,34 @@ int PI_File::Write(const void *ptr, int size, int nmemb) {
   return written;
 }
 
-long PI_File::Tell() { return f_tell(&file_); }
-
-bool PI_File::Seek64(uint64_t offset, int whence) {
-  uint64_t target = offset;
-  if (whence == SEEK_CUR) {
-    target += f_tell(&file_);
-  } else if (whence == SEEK_END) {
-    target += f_size(&file_);
-  } else if (whence != SEEK_SET) {
-    return false;
+long PI_File::Tell() {
+  const uint64_t position = Tell64();
+  if (position == UINT64_MAX ||
+      position > static_cast<uint64_t>(std::numeric_limits<long>::max())) {
+    return -1;
   }
-  if (target > UINT32_MAX) {
-    return false;
-  }
-  return f_lseek(&file_, static_cast<FSIZE_t>(target)) == FR_OK;
+  return static_cast<long>(position);
 }
 
-uint64_t PI_File::Tell64() { return f_tell(&file_); }
+bool PI_File::Seek64(uint64_t offset, int whence) {
+  if (!isOpen_) {
+    return false;
+  }
+
+  uint64_t target = 0;
+  if (!FileSystemMath::ResolveUnsignedSeek(f_tell(&file_), f_size(&file_),
+                                           offset, whence, target) ||
+      target > static_cast<uint64_t>(std::numeric_limits<FSIZE_t>::max())) {
+    return false;
+  }
+
+  const FRESULT res = f_lseek(&file_, static_cast<FSIZE_t>(target));
+  return res == FR_OK && f_tell(&file_) == target;
+}
+
+uint64_t PI_File::Tell64() {
+  return isOpen_ ? static_cast<uint64_t>(f_tell(&file_)) : UINT64_MAX;
+}
 
 int PI_File::Error() { return f_error(&file_); }
 
