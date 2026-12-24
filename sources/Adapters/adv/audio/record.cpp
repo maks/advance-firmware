@@ -35,8 +35,8 @@ static constexpr uint32_t kStopRecordingTimeoutMs = 30000;
 // On ADV hardware, mic signal is present on the even interleaved lane.
 static constexpr uint8_t kMicInputLaneIndex = 0;
 
-__attribute__((section(".SDRAM1_NC")))
-__attribute__((aligned(32))) uint16_t recordBuffer[RECORD_BUFFER_SIZE];
+__attribute__((section(".SDRAM1_NC"))) __attribute__((aligned(32)))
+uint16_t recordBuffer[RECORD_BUFFER_SIZE];
 __attribute__((section(".SDRAM1_NC"))) __attribute__((
     aligned(32))) static uint16_t recordScratch[kRecordScratchSamples];
 
@@ -152,16 +152,16 @@ static bool AppendRecordingSamples(const uint16_t *samples, uint32_t count) {
   if (writeCount == 0) {
     return true;
   }
+  const uint32_t writeBytes = writeCount * sizeof(uint16_t);
   writeInProgress = true;
   const int written =
-      RecordFile->Write(samples, static_cast<int>(sizeof(uint16_t)),
-                        static_cast<int>(writeCount));
+      RecordFile->Write(samples, 1, static_cast<int>(writeBytes));
   writeInProgress = false;
-  if (written != static_cast<int>(writeCount)) {
+  if (written != static_cast<int>(writeBytes)) {
     Trace::Error("RECORD: SD write failed (file err=%d)", RecordFile->Error());
     return false;
   }
-  totalRecordBytes += static_cast<uint64_t>(writeCount) * sizeof(uint16_t);
+  totalRecordBytes += writeBytes;
   totalSamplesWritten = static_cast<uint32_t>(
       totalRecordBytes / (recordChannelCount * sizeof(uint16_t)));
   return true;
