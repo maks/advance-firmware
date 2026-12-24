@@ -28,8 +28,7 @@
 // REMOTE_UI_CMD_MARKER and also verify the expected byte count length of each
 // command received to check for any transmission errors.
 void sendToUSBCDC(char data[], uint32_t length) {
-  if (!tud_inited() || AdvUsbMscPersonality() != 0 ||
-      !tud_cdc_connected()) {
+  if (!tud_inited() || AdvUsbMscPersonality() != 0 || !tud_cdc_connected()) {
     return;
   }
 

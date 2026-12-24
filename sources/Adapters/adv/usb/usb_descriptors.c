@@ -83,27 +83,19 @@
 //--------------------------------------------------------------------+
 // Device Descriptors
 //--------------------------------------------------------------------+
-#define ADV_DEVICE_DESCRIPTOR(_pid, _bcd, _class, _subclass, _protocol)         \
+#define ADV_DEVICE_DESCRIPTOR(_pid, _bcd, _class, _subclass, _protocol)        \
   {                                                                            \
     .bLength = sizeof(tusb_desc_device_t),                                     \
-    .bDescriptorType = TUSB_DESC_DEVICE,                                       \
-    .bcdUSB = USB_BCD,                                                         \
-    .bDeviceClass = (_class),                                                  \
-    .bDeviceSubClass = (_subclass),                                            \
-    .bDeviceProtocol = (_protocol),                                            \
-    .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE,                                 \
-    .idVendor = USB_VID,                                                       \
-    .idProduct = (_pid),                                                       \
-    .bcdDevice = (_bcd),                                                       \
-    .iManufacturer = 0x01,                                                     \
-    .iProduct = 0x02,                                                          \
-    .iSerialNumber = 0x03,                                                     \
+    .bDescriptorType = TUSB_DESC_DEVICE, .bcdUSB = USB_BCD,                    \
+    .bDeviceClass = (_class), .bDeviceSubClass = (_subclass),                  \
+    .bDeviceProtocol = (_protocol), .bMaxPacketSize0 = CFG_TUD_ENDPOINT0_SIZE, \
+    .idVendor = USB_VID, .idProduct = (_pid), .bcdDevice = (_bcd),             \
+    .iManufacturer = 0x01, .iProduct = 0x02, .iSerialNumber = 0x03,            \
     .bNumConfigurations = 0x01                                                 \
   }
 
-tusb_desc_device_t const desc_device =
-    ADV_DEVICE_DESCRIPTOR(USB_PID, 0x0100, TUSB_CLASS_MISC,
-                          MISC_SUBCLASS_COMMON, MISC_PROTOCOL_IAD);
+tusb_desc_device_t const desc_device = ADV_DEVICE_DESCRIPTOR(
+    USB_PID, 0x0100, TUSB_CLASS_MISC, MISC_SUBCLASS_COMMON, MISC_PROTOCOL_IAD);
 tusb_desc_device_t const desc_device_msc =
     ADV_DEVICE_DESCRIPTOR(USB_PID_MSC, 0x0101, 0, 0, 0);
 

@@ -2005,8 +2005,7 @@ void Player::PlayDirectNote(unsigned short instrumentIndex,
                             unsigned char velocity,
                             DirectNoteChannelState &state) {
   if (!PlaybackAdmission() || !project_ ||
-      instrumentIndex >= MAX_INSTRUMENT_COUNT ||
-      channel >= SONG_CHANNEL_COUNT)
+      instrumentIndex >= MAX_INSTRUMENT_COUNT || channel >= SONG_CHANNEL_COUNT)
     return;
 
   InstrumentBank *bank = project_->GetInstrumentBank();
@@ -2219,8 +2218,7 @@ void Player::ReleaseMidiInputSource(MidiInputSource inputSource) {
 }
 
 void Player::ControlSurfacePlay() {
-  if (!PlaybackAdmission() || (project_ == nullptr) ||
-      (viewData_ == nullptr)) {
+  if (!PlaybackAdmission() || (project_ == nullptr) || (viewData_ == nullptr)) {
     return;
   }
 
