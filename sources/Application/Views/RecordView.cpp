@@ -118,7 +118,7 @@ void RecordView::ProcessButtonMask(unsigned short mask, bool pressed) {
     }
 
     if (mask & EPBM_PLAY) {
-      stopAndSwitchToEditor();
+      stop();
       return;
     }
 
@@ -257,7 +257,7 @@ void RecordView::AnimationUpdate() {
   const bool backendSavingActive = IsSavingRecording();
 
   if (uiRecordingActive_ && !backendRecordingActive) {
-    // Backend can stop on its own (duration/RAM limit). Keep the same
+    // Backend can stop on its own (duration/WAV limit). Keep the same
     // save-progress and switch flow as a user initiated stop.
     uiRecordingActive_ = false;
     uiSavingActive_ = true;
@@ -386,8 +386,6 @@ void RecordView::stop() {
   isDirty_ = true;
   DrawView();
 }
-
-void RecordView::stopAndSwitchToEditor() { stop(); }
 
 void RecordView::formatTime(uint32_t milliseconds, char *buffer,
                             size_t bufferSize) {

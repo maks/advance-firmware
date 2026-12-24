@@ -120,27 +120,28 @@ static bool DeleteRecordingFile(const char *filename) {
 
 static bool OpenRecordingWav() {
   auto fs = FileSystem::GetInstance();
-  if (!fs || fs->exists(recordingFilename_.c_str())) {
-    Trace::Error("RECORD: recording path unavailable or already exists");
+  if (!fs) {
+    Trace::Error("RECORD: filesystem unavailable");
     return false;
   }
   RecordFile = fs->Open(recordingFilename_.c_str(), "w");
-  if (!RecordFile ||
-      !WavHeaderWriter::WriteHeader(RecordFile.get(), kRecordSampleRate,
-                                    recordChannelCount, 2)) {
+  if (!RecordFile) {
+    Trace::Error("RECORD: could not create WAV %s", recordingFilename_.c_str());
+    return false;
+  }
+  if (!WavHeaderWriter::WriteHeader(RecordFile.get(), kRecordSampleRate,
+                                    recordChannelCount, 16)) {
     Trace::Error("RECORD: could not initialize WAV %s",
                  recordingFilename_.c_str());
     RecordFile.reset();
     DeleteRecordingFile(recordingFilename_.c_str());
     return false;
   }
-  totalRecordBytes = 0;
-  wavLimitReached = false;
   return true;
 }
 
 static bool AppendRecordingSamples(const uint16_t *samples, uint32_t count) {
-  constexpr uint64_t kMaxWavDataBytes = UINT32_MAX - 36ULL;
+  constexpr uint64_t kMaxWavDataBytes = UINT32_MAX - 44ULL;
   if (!RecordFile) {
     return false;
   }
@@ -173,8 +174,7 @@ static bool FinalizeRecordingWav() {
   }
   const uint32_t frames = static_cast<uint32_t>(
       totalRecordBytes / (recordChannelCount * sizeof(uint16_t)));
-  const bool ok = RecordFile->Sync() &&
-                  WavHeaderWriter::UpdateFileSize(RecordFile.get(), frames,
+  const bool ok = WavHeaderWriter::UpdateFileSize(RecordFile.get(), frames,
                                                   recordChannelCount, 2);
   RecordFile.reset();
   if (!ok) {
@@ -432,38 +432,20 @@ void Record(void *) {
       bool writeFailed = false;
       if (recordingSessionActive) {
         writeFailed = recordingWriteFailed;
-        if (cancelRequested) {
-          // Cancelled recordings are discarded even after their chunks reached
-          // the open WAV file.
-          const bool fileCreated = static_cast<bool>(RecordFile);
-          RecordFile.reset();
-          if (fileCreated) {
+        if (!cancelRequested && !recordingWriteFailed && totalRecordBytes > 0 &&
+            RecordFile) {
+          savingInProgress = true;
+          const bool saved = FinalizeRecordingWav();
+          lastRecordingSavedAudio = saved;
+          writeFailed = !saved;
+          savingInProgress = false;
+        } else {
+          // Cancelled, failed, or empty: discard any partially written file.
+          if (RecordFile) {
+            RecordFile.reset();
             DeleteRecordingFile(recordingFilename_.c_str());
           }
           savingInProgress = false;
-          lastRecordingSavedAudio = false;
-          totalSamplesWritten = 0;
-        } else if (totalRecordBytes > 0 && RecordFile) {
-          savingInProgress = true;
-          const bool saved = !recordingWriteFailed && FinalizeRecordingWav();
-          if (recordingWriteFailed) {
-            const bool fileCreated = static_cast<bool>(RecordFile);
-            RecordFile.reset();
-            if (fileCreated) {
-              DeleteRecordingFile(recordingFilename_.c_str());
-            }
-          }
-          lastRecordingSavedAudio = saved;
-          writeFailed = !saved;
-          if (saved) {
-            savingProgressPercent = 100;
-          }
-          savingInProgress = false;
-        } else if (RecordFile) {
-          RecordFile.reset();
-          DeleteRecordingFile(recordingFilename_.c_str());
-        } else {
-          // No captured audio: treat this as cancelled (no file created).
           lastRecordingSavedAudio = false;
           totalSamplesWritten = 0;
         }
@@ -515,29 +497,25 @@ void Record(void *) {
         recordingWriteFailed = true;
         recordingActive = false;
       } else {
+        uint32_t samplesToAppend = halfSamples;
         if (recordChannelCount == 1) {
           // Mic source is recorded as mono WAV and always uses the even lane
           // on ADV interleaved input.
-          const uint32_t halfFrames = halfSamples / 2;
-          for (uint32_t i = 0; i < halfFrames; ++i) {
+          samplesToAppend = halfSamples / 2;
+          for (uint32_t i = 0; i < samplesToAppend; ++i) {
             recordScratch[i] =
                 recordBuffer[offset + i * 2 + kMicInputLaneIndex];
-          }
-          if (!AppendRecordingSamples(recordScratch, halfFrames)) {
-            recordingWriteFailed = true;
-            recordingActive = false;
-          } else if (wavLimitReached) {
-            recordingActive = false;
           }
         } else {
           SwapChannelsToBuffer(recordBuffer + offset, recordScratch,
                                halfSamples);
-          if (!AppendRecordingSamples(recordScratch, halfSamples)) {
-            recordingWriteFailed = true;
-            recordingActive = false;
-          } else if (wavLimitReached) {
-            recordingActive = false;
-          }
+        }
+
+        if (!AppendRecordingSamples(recordScratch, samplesToAppend)) {
+          recordingWriteFailed = true;
+          recordingActive = false;
+        } else if (wavLimitReached) {
+          recordingActive = false;
         }
 
         auto now = xTaskGetTickCount();

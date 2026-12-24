@@ -66,7 +66,6 @@ private:
   // Helper methods
   void record();
   void stop();
-  void stopAndSwitchToEditor();
   void updateTimeDisplay();
   bool generateFullPath(const char *filename,
                         etl::string<PFILENAME_SIZE> *fullpath);
