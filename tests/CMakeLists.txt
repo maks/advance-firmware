@@ -9,6 +9,7 @@
 cmake_minimum_required(VERSION 3.13)
 
 project(picoTrackerHostTests C CXX)
+enable_testing()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -425,3 +426,10 @@ target_include_directories(picoTracker_header_font_tests PRIVATE
 )
 target_compile_definitions(picoTracker_header_font_tests PRIVATE HOST_TEST)
 target_include_directories(picoTracker_tests BEFORE PRIVATE display_stubs)
+
+add_test(NAME host_core COMMAND picoTracker_tests)
+add_test(NAME launchpad_controls COMMAND picoTracker_launchpad_tests)
+add_test(NAME smc_mixer COMMAND picoTracker_smc_tests)
+add_test(NAME boundary_paths COMMAND picoTracker_boundary_tests)
+add_test(NAME instrument_import_e2e COMMAND picoTracker_instr_import_e2e_tests)
+add_test(NAME header_font COMMAND picoTracker_header_font_tests)

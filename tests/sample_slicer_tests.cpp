@@ -81,6 +81,41 @@ TEST_CASE("sample waveform clears invalid input and handles a single frame") {
   SampleWaveform::Build(nullptr, 0, 0, 0, nullptr, 0, 180);
 }
 
+TEST_CASE("transient detector finds spaced attacks and ignores silence") {
+  int16_t samples[600] = {};
+  std::fill_n(samples + 20, 10, int16_t{12000});
+  std::fill_n(samples + 200, 10, int16_t{-6000});
+  std::fill_n(samples + 500, 10, int16_t{16000});
+  uint32_t attacks[8] = {};
+
+  const uint32_t count = SampleWaveform::DetectAttacks(
+      samples, 1, 0, 600, 10, 100, 512, 10, attacks, 8);
+
+  REQUIRE(count == 3);
+  CHECK(attacks[0] == 20);
+  CHECK(attacks[1] == 200);
+  CHECK(attacks[2] == 500);
+  CHECK(SampleWaveform::DetectAttacks(samples, 1, 0, 600, 10, 100, 17000, 10,
+                                      attacks, 8) == 0);
+}
+
+TEST_CASE(
+    "transient detector groups nearby attacks and respects output limit") {
+  int16_t samples[200] = {};
+  std::fill_n(samples + 20, 10, int16_t{16000});
+  std::fill_n(samples + 50, 10, int16_t{15000});
+  std::fill_n(samples + 120, 10, int16_t{14000});
+  uint32_t attacks[1] = {};
+
+  const uint32_t count = SampleWaveform::DetectAttacks(samples, 1, 0, 200, 10,
+                                                       80, 256, 5, attacks, 1);
+
+  CHECK(count == 1);
+  CHECK(attacks[0] == 20);
+  CHECK(SampleWaveform::DetectAttacks(samples, 1, 0, 200, 0, 80, 256, 5,
+                                      attacks, 1) == 0);
+}
+
 TEST_CASE("shared waveform graph geometry is centered and 660 pixels wide") {
   CHECK(GraphField::DefaultXOffset == 30);
   CHECK(GraphField::BitmapWidth == 660);

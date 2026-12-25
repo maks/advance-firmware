@@ -23,8 +23,6 @@
 
 #include "Services/Audio/AudioRecording.h"
 
-static constexpr uint32_t kMaxRecordDurationMs = 30000;
-
 // Initialize static member
 ViewType RecordView::sourceViewType_ = VT_SONG;
 
@@ -120,7 +118,7 @@ void RecordView::ProcessButtonMask(unsigned short mask, bool pressed) {
     }
 
     if (mask & EPBM_PLAY) {
-      stopAndSwitchToEditor();
+      stop();
       return;
     }
 
@@ -259,7 +257,7 @@ void RecordView::AnimationUpdate() {
   const bool backendSavingActive = IsSavingRecording();
 
   if (uiRecordingActive_ && !backendRecordingActive) {
-    // Backend can stop on its own (duration/RAM limit). Keep the same
+    // Backend can stop on its own (duration/WAV limit). Keep the same
     // save-progress and switch flow as a user initiated stop.
     uiRecordingActive_ = false;
     uiSavingActive_ = true;
@@ -318,10 +316,6 @@ void RecordView::AnimationUpdate() {
     // Update recording duration
     uint32_t currentTime = System::GetInstance()->Millis();
     recordingDuration_ = (currentTime - recordingStartTime_);
-    if (recordingDuration_ >= kMaxRecordDurationMs) {
-      stopAndSwitchToEditor();
-      return;
-    }
     isDirty_ = true;
     if (!powerOffCountdownShowing) {
       DrawView();
@@ -392,8 +386,6 @@ void RecordView::stop() {
   isDirty_ = true;
   DrawView();
 }
-
-void RecordView::stopAndSwitchToEditor() { stop(); }
 
 void RecordView::formatTime(uint32_t milliseconds, char *buffer,
                             size_t bufferSize) {
