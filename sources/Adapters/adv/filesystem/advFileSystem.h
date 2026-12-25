@@ -74,7 +74,7 @@ public:
                         const char *destFilename) override;
   bool GetFreeSpaceBytes(const char *path, uint64_t &bytes) override;
   bool RenameDir(const char *srcPath, const char *destPath) override;
-  virtual bool isExFat() { return false; }; // not used on the Advance
+  bool isExFat() override;
 };
 
 #endif
