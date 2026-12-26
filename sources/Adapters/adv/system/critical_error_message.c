@@ -20,6 +20,8 @@
 
 #define ERROR_SCREEN_TEXT_COLUMNS 32
 
+volatile bool debugDisableErrorPoweroff = false;
+
 // This function assumes TIM2 is configured to have a 1MHz clock (1us tick)
 // Need to use this instead of HAL_Delay() as critical_error_message() can get
 // called in early boot before time for Hal_Delay is configured
@@ -105,6 +107,9 @@ static void draw_error_screen(const ErrorBitmap *bitmap, const char *title,
 static __attribute__((noreturn)) void wait_then_poweroff(int shutdownDelay) {
   for (;;) {
     delay_ms(1000);
+    if (debugDisableErrorPoweroff) {
+      continue;
+    }
     if (shutdownDelay-- < 0) {
       powerOff();
     }

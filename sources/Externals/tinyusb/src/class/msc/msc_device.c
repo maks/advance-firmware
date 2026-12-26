@@ -77,7 +77,10 @@ typedef struct {
 
 static mscd_interface_t _mscd_itf;
 
-CFG_TUD_MEM_SECTION static struct {
+#ifndef CFG_TUD_MSC_MEM_SECTION
+#define CFG_TUD_MSC_MEM_SECTION CFG_TUD_MEM_SECTION
+#endif
+CFG_TUD_MSC_MEM_SECTION static struct {
   TUD_EPBUF_DEF(buf, CFG_TUD_MSC_EP_BUFSIZE);
 } _mscd_epbuf;
 
@@ -179,6 +182,27 @@ static uint8_t rdwr10_validate_cmd(msc_cbw_t const* cbw) {
     } else if (cbw->total_bytes / block_count == 0) {
       TU_LOG_DRV(" Computed block size = 0. SCSI case 7 Hi < Di (READ10) or case 13 Ho < Do (WRIT10)\r\n");
       status = MSC_CSW_STATUS_PHASE_ERROR;
+    }
+  }
+
+  if (status == MSC_CSW_STATUS_PASSED && cbw->total_bytes != 0 &&
+      block_count != 0) {
+    uint32_t capacityBlocks = 0;
+    uint16_t capacityBlockSize = 0;
+    tud_msc_capacity_cb(cbw->lun, &capacityBlocks, &capacityBlockSize);
+    const uint32_t commandBlockSize = cbw->total_bytes / block_count;
+    const uint64_t capacity =
+        (uint64_t)capacityBlocks * (uint64_t)capacityBlockSize;
+    const uint64_t start =
+        (uint64_t)rdwr10_get_lba(cbw->command) * capacityBlockSize;
+
+    if (capacityBlockSize == 0 || commandBlockSize != capacityBlockSize) {
+      tud_msc_set_sense(cbw->lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x24, 0x00);
+      status = MSC_CSW_STATUS_FAILED;
+    } else if (start > capacity ||
+               (uint64_t)cbw->total_bytes > capacity - start) {
+      tud_msc_set_sense(cbw->lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x21, 0x00);
+      status = MSC_CSW_STATUS_FAILED;
     }
   }
 
@@ -304,6 +328,12 @@ bool mscd_deinit(void) {
 void mscd_reset(uint8_t rhport) {
   (void) rhport;
   tu_memclr(&_mscd_itf, sizeof(mscd_interface_t));
+}
+
+// True while a SCSI command, data/status phase, or asynchronous I/O remains
+// outstanding. MSC_STAGE_CMD means the driver is waiting for the next CBW.
+bool tud_msc_is_busy(void) {
+  return _mscd_itf.stage != MSC_STAGE_CMD || _mscd_itf.pending_io != 0;
 }
 
 uint16_t mscd_open(uint8_t rhport, tusb_desc_interface_t const * itf_desc, uint16_t max_len) {
@@ -443,6 +473,14 @@ bool mscd_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t event, uint32_t
       p_csw->tag          = p_cbw->tag;
       p_csw->data_residue = 0;
       p_csw->status       = MSC_CSW_STATUS_PASSED;
+
+      // This firmware exposes exactly one LUN. Reject other LUNs before any
+      // application callback can access the card.
+      if (p_cbw->lun != 0) {
+        tud_msc_set_sense(p_cbw->lun, SCSI_SENSE_ILLEGAL_REQUEST, 0x25, 0x00);
+        fail_scsi_op(p_msc, MSC_CSW_STATUS_FAILED);
+        break;
+      }
 
       /*------------- Parse command and prepare DATA -------------*/
       p_msc->stage = MSC_STAGE_DATA;

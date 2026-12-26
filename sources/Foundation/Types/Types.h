@@ -467,6 +467,8 @@ struct FourCC {
     VarAudioOutput,
     // Keep new persisted IDs at the end so existing numeric IDs do not move.
     VarLineInMixLevel,
+    // Keep new persisted IDs at the end so existing numeric IDs do not move.
+    ActionUsbDiskAccess,
   };
   ETL_DECLARE_ENUM_TYPE(FourCC, uint16_t)
   // Not all enums need reflection. Only cases where we need reflection is the

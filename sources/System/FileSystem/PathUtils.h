@@ -48,6 +48,13 @@ inline bool segmentEquals(const char *segment, const size_t length,
 
 } // namespace detail
 
+inline bool IsValidLeafName(const char *name, size_t maxLength = 0) {
+  return name != nullptr && name[0] != '\0' && std::strcmp(name, ".") != 0 &&
+         std::strcmp(name, "..") != 0 &&
+         std::strpbrk(name, "/\\:") == nullptr &&
+         (maxLength == 0 || std::strlen(name) <= maxLength);
+}
+
 inline bool IsAbsolutePath(const char *path) {
   return (path != nullptr) && (path[0] == '/');
 }

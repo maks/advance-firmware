@@ -15,7 +15,9 @@
 #include "Application/Commands/ApplicationCommandDispatcher.h"
 #include "Application/Commands/EventDispatcher.h"
 #include "Application/Instruments/SamplePool.h"
+#include "Application/Instruments/SampleStreamService.h"
 #include "Application/Mixer/MixerService.h"
+#include "Application/Model/Config.h"
 #include "Application/Model/FirmwareVersion.h"
 #include "Application/Model/Mixer.h"
 #include "Application/Persistency/PersistencyService.h"
@@ -34,6 +36,9 @@
 #include "Adapters/adv/display/display.h"
 #include "Adapters/adv/system/assets/error_bitmaps.h"
 #include "Adapters/adv/system/critical_error_message.h"
+#if defined(ADV)
+#include "Adapters/adv/usb/usb_disk.h"
+#endif
 #include "Application/Views/CreditsView.h"
 #include "Application/Views/MasterEffectsView.h"
 #include "Application/Views/MixerView.h"
@@ -70,6 +75,27 @@
 #include <string.h>
 
 namespace {
+#if defined(ADV)
+class SdAccessOperationScope {
+public:
+  SdAccessOperationScope()
+      : active_(AdvSdAccessLocalOperationBegin(true, false)) {}
+  ~SdAccessOperationScope() {
+    if (active_) {
+      AdvSdAccessLocalOperationEnd();
+    }
+  }
+  bool active() const { return active_; }
+
+private:
+  bool active_;
+};
+
+bool ProjectAccessBlocked() {
+  return !AdvSdAccessLocalAdmission() || AdvSdAccessReconciliationPending();
+}
+#endif
+
 constexpr uint16_t kModifierButtonMask =
     EPBM_ALT | EPBM_EDIT | EPBM_ENTER | EPBM_NAV | EPBM_SELECT;
 constexpr uint16_t kDirectionalButtonMask =
@@ -334,6 +360,175 @@ void appwindow_set_sdcard_present(bool present) {
     instance->SetSdCardPresent(present);
   }
 }
+
+#if defined(ADV)
+bool AppWindow::PrepareForUsbDiskAccess() {
+  if (AdvSdAccessReconciliationPending()) {
+    return false;
+  }
+  if (views_ == nullptr || _currentView == nullptr ||
+      _currentView == &views_->nullView || projectName_[0] == '\0' ||
+      loadProject_ || awaitingProjectLoadAck_) {
+    return false;
+  }
+  Player *player = Player::GetInstance();
+  if (player == nullptr || player->IsRunning() || IsRecordingActive() ||
+      IsSavingRecording()) {
+    return false;
+  }
+
+  // Stop direct audition as well as sequencer playback before draining the
+  // streaming worker. No instrument may submit a new read after this point.
+  player->Kill();
+
+  SdAccessOperationScope operation;
+  if (!operation.active()) {
+    return false;
+  }
+  if (_currentView == &views_->deviceView &&
+      !views_->deviceView.SaveConfigForExport()) {
+    return false;
+  }
+
+  // Preserve the explicit save point. Only the checked autosave path is used
+  // here; a project without a valid destination must be saved through Save As.
+  PersistencyService *persist = PersistencyService::GetInstance();
+  if (persist == nullptr ||
+      persist->AutoSaveProjectData(projectName_) != PERSIST_SAVED) {
+    return false;
+  }
+
+  if (!SampleStreamService::Flush()) {
+    SampleStreamService::Resume();
+    return false;
+  }
+
+  AdvSdAccessSnapshot sdSnapshot;
+  AdvSdAccessGetSnapshot(&sdSnapshot);
+  usbDiskProjectName_ = projectName_;
+  usbDiskCardGeneration_ = sdSnapshot.cardGeneration;
+  usbDiskSessionActive_ = true;
+  usbDiskCachesInvalidated_ = false;
+  usbDiskReconciliationPromptShown_ = false;
+  usbDiskReloadFailed_ = false;
+  return true;
+}
+
+void AppWindow::CancelUsbDiskPreparation() {
+  SampleStreamService::Resume();
+  usbDiskProjectName_.clear();
+  usbDiskSessionActive_ = false;
+  usbDiskCachesInvalidated_ = false;
+  usbDiskReconciliationPromptShown_ = false;
+  usbDiskReloadFailed_ = false;
+}
+
+void AppWindow::RetryUsbDiskReload() {
+  if (!usbDiskSessionActive_ || !AdvSdAccessReconciliationPending()) {
+    return;
+  }
+  usbDiskReloadFailed_ = false;
+  usbDiskReconciliationPromptShown_ = false;
+}
+
+void AppWindow::ReconcileUsbDiskAfterReturn() {
+  if (!usbDiskSessionActive_) {
+    return;
+  }
+
+  AdvSdAccessSnapshot sdSnapshot;
+  AdvSdAccessGetSnapshot(&sdSnapshot);
+  if (!sdSnapshot.reconciliationPending) {
+    if (sdSnapshot.state == ADV_SD_ACCESS_LOCAL && sdSnapshot.cardPresent &&
+        AdvSdCardMounted()) {
+      SampleStreamService::Resume();
+      usbDiskProjectName_.clear();
+      usbDiskSessionActive_ = false;
+      usbDiskCachesInvalidated_ = false;
+      usbDiskReconciliationPromptShown_ = false;
+      usbDiskReloadFailed_ = false;
+    }
+    return;
+  }
+  if (sdSnapshot.state != ADV_SD_ACCESS_LOCAL || !sdSnapshot.cardPresent ||
+      !AdvSdAccessLocalAdmission() || !AdvSdCardMounted()) {
+    usbDiskReloadFailed_ = false;
+    return;
+  }
+
+  const auto showPrompt = [&](const char *message) {
+    if (usbDiskReconciliationPromptShown_ || _currentView == nullptr ||
+        _currentView->HasModalView()) {
+      return;
+    }
+    MessageBox *mb = MessageBox::Create(*_currentView, message, MBBF_OK);
+    _currentView->DoModal(mb);
+    usbDiskReconciliationPromptShown_ = true;
+  };
+
+  if (sdSnapshot.cardGeneration != usbDiskCardGeneration_) {
+    usbDiskReloadFailed_ = false;
+    showPrompt("SD card changed during USB session; check card before saving");
+    return;
+  }
+  if (usbDiskReloadFailed_) {
+    return;
+  }
+
+  // Browser listings can outlive a remount even when the project bytes are
+  // unchanged. Drain the stream worker and reset them once; a failed reload
+  // remains pending without repeating this work every frame.
+  if (!usbDiskCachesInvalidated_) {
+    if (Player *player = Player::GetInstance()) {
+      player->Kill();
+    }
+    if (!SampleStreamService::Flush()) {
+      usbDiskReloadFailed_ = true;
+      showPrompt("Could not flush USB sample state; check card before saving");
+      return;
+    }
+    if (views_ != nullptr) {
+      views_->selectProjectView.Reset();
+      views_->importView.Reset();
+      views_->instrumentImportView.Reset();
+      views_->themeImportView.Reset();
+      views_->fm6PresetBrowserView.Reset();
+    }
+    usbDiskCachesInvalidated_ = true;
+  }
+
+  // Always reload the current project after the Advance returns control from
+  // USB disk access. The normal loader uses the current autosave when present,
+  // otherwise the explicit project file.
+  usbDiskReconciliationLoad_ = true;
+  const LoadProjectResult result = LoadProject(usbDiskProjectName_.c_str());
+  usbDiskReconciliationLoad_ = false;
+  if (result != LoadProjectResult::LOAD_OK) {
+    usbDiskReloadFailed_ = true;
+    (void)SampleStreamService::Flush();
+    showPrompt("Could not reload USB project; card recovery required");
+    return;
+  }
+  if (!AdvSdAccessAcknowledgeReconciliation()) {
+    usbDiskReloadFailed_ = true;
+    (void)SampleStreamService::Flush();
+    showPrompt("USB card is not ready; reconciliation remains blocked");
+    return;
+  }
+
+  usbDiskProjectName_.clear();
+  usbDiskSessionActive_ = false;
+  usbDiskCachesInvalidated_ = false;
+  usbDiskReconciliationPromptShown_ = false;
+  usbDiskReloadFailed_ = false;
+  PersistencyService *persist = PersistencyService::GetInstance();
+  if (persist != nullptr &&
+      persist->SaveProjectState(projectName_) != PERSIST_SAVED) {
+    Trace::Error("Failed to save project state after USB reconciliation");
+  }
+}
+
+#endif
 
 namespace {
 void RequireDrawingLayout(bool ok) {
@@ -875,11 +1070,46 @@ void AppWindow::Flush() {
 
 AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
 
+  if (Config::StartupRecoveryRequired()) {
+    Trace::Error("APPWINDOW: Project load blocked pending startup recovery");
+    return LoadProjectResult::LOAD_FAILED;
+  }
+
+#if defined(ADV)
+  if (ProjectAccessBlocked() && !usbDiskReconciliationLoad_) {
+    Trace::Error("APPWINDOW: Project load blocked during USB/card recovery");
+    return LoadProjectResult::LOAD_FAILED;
+  }
+#endif
+
   _closeProject = false;
 
   PersistencyService *persist = PersistencyService::GetInstance();
+  if (!createProjectOnLoad_ && !persist->ValidateProject(projectName)) {
+    Trace::Error("APPWINDOW: Project preflight failed for '%s'", projectName);
+    return LoadProjectResult::LOAD_FAILED;
+  }
 
   Player *player = Player::GetInstance();
+#if defined(ADV)
+  if (usbDiskReconciliationLoad_) {
+    if (player != nullptr) {
+      player->Kill();
+    }
+    if (!SampleStreamService::Flush()) {
+      Trace::Error("APPWINDOW: Could not stop USB sample streaming");
+      return LoadProjectResult::LOAD_FAILED;
+    }
+    SamplePool *samplePool = SamplePool::GetInstance();
+    if (samplePool == nullptr ||
+        !samplePool->ValidateProjectSamples(projectName)) {
+      Trace::Error("APPWINDOW: USB sample preflight failed for '%s'",
+                   projectName);
+      return LoadProjectResult::LOAD_FAILED;
+    }
+  }
+#endif
+
   // Loading resets and destroys project-owned instruments and sample data.
   // Hard-stop every voice first so the audio task cannot retain references to
   // that state through release tails or direct-note audition.
@@ -904,6 +1134,12 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
     }
     createProjectOnLoad_ = false;
   }
+
+#if defined(ADV)
+  if (usbDiskReconciliationLoad_) {
+    SampleStreamService::Resume();
+  }
+#endif
 
   // load the projects samples
   pool->Load(projectName);
@@ -935,9 +1171,18 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
   }
 
   project->GetInstrumentBank()->Init();
-  project->GetInstrumentBank()->ResolveStreamSamples(projectName_);
-
+  const bool streamSamplesResolved =
+      project->GetInstrumentBank()->ResolveStreamSamples(projectName_);
   WatchedVariable::Enable();
+#if defined(ADV)
+  if (usbDiskReconciliationLoad_ && !streamSamplesResolved) {
+    Trace::Error("APPWINDOW: USB streamed-sample resolution failed");
+    (void)SampleStreamService::Flush();
+    return LoadProjectResult::LOAD_FAILED;
+  }
+#else
+  (void)streamSamplesResolved;
+#endif
 
   ApplicationCommandDispatcher::GetInstance()->Init(project);
 
@@ -999,6 +1244,13 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
     SetDirty();
   }
 
+#if defined(ADV)
+  if (AdvSdAccessReconciliationPending()) {
+    // The post-USB reload records the selected project only after it has
+    // successfully reloaded and cleared the write gate.
+    return LoadProjectResult::LOAD_OK;
+  }
+#endif
   if (persist->SaveProjectState(projectName) != PERSIST_SAVED) {
     Trace::Error("Failed to save project state for '%s'", projectName);
   }
@@ -1006,6 +1258,14 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
 }
 
 void AppWindow::CloseProject() {
+
+#if defined(ADV)
+  if (ProjectAccessBlocked()) {
+    Trace::Error("APPWINDOW: Project close blocked during USB/card recovery");
+    _closeProject = false;
+    return;
+  }
+#endif
 
   _closeProject = false;
   Player *player = Player::GetInstance();
@@ -1163,7 +1423,37 @@ void AppWindow::AnimationUpdate() {
   // Increment the animation frame counter
   animationFrameCounter_++;
 
+#if defined(ADV)
+  ReconcileUsbDiskAfterReturn();
+#if defined(SERIAL_REPL)
+  if (replUsbDiskRequest_) {
+    replUsbDiskRequest_ = false;
+    if (!PrepareForUsbDiskAccess() || !AdvSdAccessRequestEnable()) {
+      if (!AdvSdAccessReconciliationPending()) {
+        CancelUsbDiskPreparation();
+      }
+      Trace::Error("USBDISK: REPL enable failed");
+    } else {
+      Trace::Log("USBDISK", "REPL enable requested");
+    }
+  }
+#endif
+#endif
+
   if (awaitingProjectLoadAck_) {
+    if (Config::StartupRecoveryRequired()) {
+      // Never delete the state file as a fallback while recovery candidates
+      // still exist. Repair the card externally and reboot to re-evaluate.
+      Status::SetMultiLine(
+          "Recovery files remain. Repair the card and reboot before\n"
+          "loading a project.");
+      return;
+    }
+#if defined(ADV)
+    if (ProjectAccessBlocked()) {
+      return;
+    }
+#endif
     if (_mask != 0) {
       FileSystem::GetInstance()->DeleteFile("/.current");
       npf_snprintf(projectName_, sizeof(projectName_), "%s",
@@ -1211,7 +1501,7 @@ void AppWindow::AnimationUpdate() {
         lowBatteryWarningCounter_ = 0;
       }
       if (lowBatteryWarningCounter_ > MIN_BATT_POWEROFF_SEC) {
-        PowerDown();
+        PowerDown(true);
       }
     }
   }
@@ -1338,7 +1628,7 @@ void AppWindow::AnimationUpdate() {
   }
 }
 
-void AppWindow::LayoutChildren(){};
+void AppWindow::LayoutChildren() {}
 
 void AppWindow::Update(Observable &o, I_ObservableData *d) {
   if (d && (uintptr_t)d == (uintptr_t)FourCC::VarProjectName) {
@@ -1358,6 +1648,12 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
   switch (ve->GetType()) {
 
   case VET_SWITCH_VIEW: {
+#if defined(ADV)
+    if (!AdvSdAccessLocalAdmission()) {
+      Trace::Log("APPWINDOW", "Blocked view switch during USB disk session");
+      break;
+    }
+#endif
     ViewType *vt = (ViewType *)ve->GetData();
     if (_currentView) {
       _currentView->LooseFocus();
@@ -1456,6 +1752,12 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
   }
 
   case VET_LOAD_PROJECT: {
+#if defined(ADV)
+    if (ProjectAccessBlocked()) {
+      Trace::Error("APPWINDOW: Load event blocked during USB/card recovery");
+      break;
+    }
+#endif
     const char *name = static_cast<const char *>(ve->GetData());
     if (name && name[0] != '\0') {
       npf_snprintf(projectName_, sizeof(projectName_), "%s", name);
@@ -1466,6 +1768,13 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
     break;
   }
   case VET_NEW_PROJECT: {
+#if defined(ADV)
+    if (ProjectAccessBlocked()) {
+      Trace::Error(
+          "APPWINDOW: New-project event blocked during USB/card recovery");
+      break;
+    }
+#endif
     npf_snprintf(projectName_, sizeof(projectName_), "%s",
                  UNNAMED_PROJECT_NAME);
     originalProjectName_ = UNNAMED_PROJECT_NAME;
@@ -1474,11 +1783,23 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
     break;
   }
   case VET_QUIT_PROJECT: {
+#if defined(ADV)
+    if (ProjectAccessBlocked()) {
+      Trace::Error("APPWINDOW: Quit-project blocked during USB/card recovery");
+      break;
+    }
+#endif
     // defer event to after we got out of the view
     _closeProject = true;
     break;
   }
   case VET_QUIT_APP:
+#if defined(ADV)
+    if (AdvSdAccessReconciliationPending()) {
+      Trace::Error("APPWINDOW: Quit-app blocked during USB reconciliation");
+      break;
+    }
+#endif
     _shouldQuit = true;
     break;
   default: // VET_LIST_SELECT, VET_UPDATE
@@ -1487,6 +1808,13 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
 }
 
 void AppWindow::onQuitApp() {
+#if defined(ADV)
+  if (AdvSdAccessReconciliationPending()) {
+    _shouldQuit = false;
+    Trace::Error("APPWINDOW: Quit blocked during USB reconciliation");
+    return;
+  }
+#endif
   Player *player = Player::GetInstance();
   player->Stop();
   player->RemoveObserver(*this);
@@ -1566,6 +1894,15 @@ void AppWindow::SetColor(ColorDefinition cd) {
 };
 
 bool AppWindow::AutoSave() {
+#if defined(ADV)
+  if (!AdvSdAccessLocalWriteAdmission()) {
+    return false;
+  }
+  SdAccessOperationScope sdOperation;
+  if (!sdOperation.active()) {
+    return false;
+  }
+#endif
   Player *player = Player::GetInstance();
   if (views_ == nullptr || _currentView == nullptr) {
     return false;
@@ -1600,7 +1937,33 @@ bool AppWindow::AutoSave() {
   return false;
 }
 
-void AppWindow::PowerDown() {
+void AppWindow::PowerDown(bool critical) {
+  if (critical) {
+#if defined(ADV)
+    AdvSdAccessCriticalShutdown();
+#endif
+    System::GetInstance()->PowerDown();
+    return;
+  }
+
+#if defined(ADV)
+  if (!AdvSdAccessLocalAdmission()) {
+    if (_currentView != nullptr && !_currentView->HasModalView()) {
+      MessageBox *mb = MessageBox::Create(
+          *_currentView, "Eject USB disk before shutdown", MBBF_OK);
+      _currentView->DoModal(mb);
+    }
+    return;
+  }
+  if (AdvSdAccessReconciliationPending()) {
+    if (_currentView != nullptr && !_currentView->HasModalView()) {
+      MessageBox *mb = MessageBox::Create(
+          *_currentView, "Review USB disk changes before shutdown", MBBF_OK);
+      _currentView->DoModal(mb);
+    }
+    return;
+  }
+#endif
   // Device and Theme defer config writes until focus is lost. Powering down
   // from either view bypasses normal navigation, so flush their pending
   // changes before saving the project and cutting power.
@@ -1632,6 +1995,16 @@ void AppWindow::AutoSaveBeforePowerDown() {
       awaitingProjectLoadAck_) {
     return;
   }
+
+#if defined(ADV)
+  if (!AdvSdAccessLocalWriteAdmission()) {
+    return;
+  }
+  SdAccessOperationScope sdOperation;
+  if (!sdOperation.active()) {
+    return;
+  }
+#endif
 
   // unlike the timed auto save we cant just skip saving when the sequencer is
   // running or we are recording because we are about to lose power, so instead

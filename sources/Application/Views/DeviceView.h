@@ -34,9 +34,10 @@ public:
   virtual void ProcessButtonMask(unsigned short mask, bool pressed);
   virtual void DrawView();
   void AnimationUpdate() override;
-  virtual void OnPlayerUpdate(PlayerEventType, unsigned int){};
+  virtual void OnPlayerUpdate(PlayerEventType, unsigned int) {}
   virtual void OnFocus();
   void OnFocusLost() override;
+  bool SaveConfigForExport();
 
   // Observer for action callback
 
@@ -49,11 +50,16 @@ private:
 
   etl::vector<UIStaticField, 1> staticField_;
   etl::vector<UIIntVarField, 10> intVarField_;
-  etl::vector<UIActionField, 3> actionField_;
+  etl::vector<UIActionField, 4> actionField_;
   etl::vector<UIBigHexVarField, 16> bigHexVarField_;
   etl::vector<UISwatchField, 16> swatchField_;
   bool configDirty_ = false;
   bool usbStreamInactive_ = false;
+  char usbDiskActionName_[32] = "USB Disk: Off";
+  uint8_t usbDiskActionIndex_ = 2;
+  uint32_t usbDiskLastTransferCount_ = 0;
+  uint8_t usbDiskActivityFrames_ = 0;
+  uint8_t usbDiskAnimPhase_ = 0;
 #if ENABLE_USB_MIDI_DEBUG
   // Temporary on-screen debug aids: cached USB host MIDI port table and
   // last-packet text.

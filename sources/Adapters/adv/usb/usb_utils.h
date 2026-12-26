@@ -47,6 +47,7 @@ extern "C" {
 void sendUSBMidiMessage(const uint8_t *midicmd, uint8_t len);
 void pumpUSBMidiTxQueue(void);
 void handleUSBInterrupts();
+bool usbRestartDeviceStack(void);
 void resetUSBMidiSoftwareState(void);
 bool usbHostMidiMounted(void);
 bool usbHostDeviceEnumerated(void);

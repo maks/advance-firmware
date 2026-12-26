@@ -79,9 +79,18 @@ public:
 
   void SetDirty();
   void SetMixerViewDirty();
-  void PowerDown();
+  void PowerDown(bool critical = false);
   void UpdateColorsFromConfig();
   void SetSdCardPresent(bool present);
+#if defined(ADV)
+  bool PrepareForUsbDiskAccess();
+  void CancelUsbDiskPreparation();
+  void ReconcileUsbDiskAfterReturn();
+  void RetryUsbDiskReload();
+#if defined(SERIAL_REPL)
+  void RequestUsbDiskAccessFromRepl() { replUsbDiskRequest_ = true; }
+#endif
+#endif
   bool GetSongSelectionRect(GUIRect &selectionRect) const;
   bool
   BuildSongSelectionRenderRequest(SelectionResampleRequest &request,
@@ -95,7 +104,7 @@ protected: // GUIWindow implementation
   virtual void onUpdate(bool redraw);
   virtual void LayoutChildren();
   virtual void Flush();
-  virtual void Redraw(){};
+  virtual void Redraw() {}
   virtual void AnimationUpdate();
 
   // override draw string to avoid going too far off
@@ -177,6 +186,19 @@ private:
   static GUIColor reserved4Color_;
 
   ColorDefinition colorIndex_;
+
+#if defined(ADV)
+  etl::string<MAX_PROJECT_NAME_LENGTH> usbDiskProjectName_;
+  uint32_t usbDiskCardGeneration_ = 0;
+  bool usbDiskSessionActive_ = false;
+  bool usbDiskCachesInvalidated_ = false;
+  bool usbDiskReconciliationLoad_ = false;
+  bool usbDiskReconciliationPromptShown_ = false;
+  bool usbDiskReloadFailed_ = false;
+#if defined(SERIAL_REPL)
+  volatile bool replUsbDiskRequest_ = false;
+#endif
+#endif
 
   bool loadProject_ = false;
   bool awaitingProjectLoadAck_ = false;

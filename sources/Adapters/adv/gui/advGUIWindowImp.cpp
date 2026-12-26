@@ -15,6 +15,7 @@
 #include "Adapters/adv/filesystem/advFileSystem.h"
 #include "Adapters/adv/system/advUsbRoleManager.h"
 #include "Adapters/adv/system/charger.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "Application/Model/Config.h"
 #include "Application/Utils/char.h"
 #include "Player/Player.h"
@@ -212,9 +213,9 @@ void advGUIWindowImp::SetColor(GUIColor &c) {
   }
 };
 
-void advGUIWindowImp::Lock(){};
+void advGUIWindowImp::Lock() {}
 
-void advGUIWindowImp::Unlock(){};
+void advGUIWindowImp::Unlock() {}
 
 void advGUIWindowImp::Flush() {
   display_draw_changed();
@@ -254,22 +255,20 @@ void advGUIWindowImp::ProcessEvent(Event &event) {
     break;
   case SD_DET_INSERT: {
     Trace::Log("SDCARD", "Card inserted, reinitializing");
+    if (AdvSdAccessCardInserted()) {
+      appwindow_set_sdcard_present(false);
+      break;
+    }
     FATFS_UnLinkDriver(SDPath);
     HAL_SD_DeInit(&hsd1);
     __HAL_RCC_SDMMC1_FORCE_RESET();
     __HAL_RCC_SDMMC1_RELEASE_RESET();
     MX_SDMMC1_SD_Init();
     FATFS_LinkDriver(&SD_DMA_Driver, SDPath);
-    bool mounted =
-        (f_mount(&SDFatFS, (TCHAR const *)SDPath, 0) == FR_OK) ? true : false;
-    if (mounted) {
-      auto fs = FileSystem::GetInstance();
-      if (!fs || !fs->exists("/")) {
-        mounted = false;
-      }
-    }
+    const bool mounted = MountSdCard();
     if (!mounted) {
-      Trace::Error("Failed to mount after insert");
+      Trace::Error("Failed to mount after insert: %d",
+                   static_cast<int>(GetSdCardMountResult()));
     }
     appwindow_set_sdcard_present(mounted);
   } break;
@@ -278,9 +277,11 @@ void advGUIWindowImp::ProcessEvent(Event &event) {
     if (IsRecordingActive()) {
       StopRecording();
     }
-    f_mount(NULL, (TCHAR const *)SDPath, 0);
-    FATFS_UnLinkDriver(SDPath);
-    HAL_SD_DeInit(&hsd1);
+    Player *player = Player::GetInstance();
+    if (player != nullptr) {
+      player->Stop();
+    }
+    AdvSdAccessCardRemoved();
     appwindow_set_sdcard_present(false);
   } break;
   case CHARGER_INT_EVENT: {

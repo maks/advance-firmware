@@ -8,11 +8,11 @@
  * Previously granted BSD permissions are preserved. See LICENSING.md.
  */
 
-#include "doctest/doctest.h"
 #include "Application/Instruments/WavHeader.h"
 #include "Application/Model/Config.h"
 #include "System/FileSystem/I_File.h"
 #include "boundary_test_utils.h"
+#include "doctest/doctest.h"
 
 #include <cstdint>
 #include <cstring>
@@ -414,4 +414,10 @@ TEST_CASE("Stream WAV descriptor validates canonical PCM and frame ranges") {
   ByteWriter pcm24 = BuildPcmWav(2, 44100, 24, 12);
   TestFile pcm24File(pcm24.data, pcm24.size);
   CHECK_FALSE(StreamWavDescriptor::Read(&pcm24File).has_value());
+}
+
+TEST_CASE("Stream WAV descriptor rejects a missing file handle") {
+  const auto stream = StreamWavDescriptor::Read(nullptr);
+  REQUIRE_FALSE(stream.has_value());
+  CHECK(stream.error() == INVALID_FILE);
 }

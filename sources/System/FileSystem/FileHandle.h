@@ -40,6 +40,19 @@ public:
 
   void reset(I_File *file = nullptr) { ptr_.reset(file); }
 
+  // Finalize and consume the handle exactly once. The implementation may
+  // quarantine a failed close instead of releasing its filesystem object.
+  bool Finalize() {
+    if (!ptr_) {
+      return true;
+    }
+    I_File *file = ptr_.get();
+    const bool result = file->Finalize();
+    ptr_.release();
+    file->Dispose();
+    return result;
+  }
+
 private:
   std::unique_ptr<I_File, FileCloser> ptr_;
 
@@ -59,7 +72,7 @@ inline bool CloseFile_DO_NOT_USE(I_File *file) {
   if (!file) {
     return true;
   }
-  bool ok = file->Close();
+  const bool ok = file->Finalize();
   file->Dispose();
   return ok;
 }

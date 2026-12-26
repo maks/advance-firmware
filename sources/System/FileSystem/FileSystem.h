@@ -50,6 +50,14 @@ public:
   FileSystem() {}
   virtual ~FileSystem() {}
 
+  // Startup recovery is a conservative write gate, not a read-only mode.
+  // The function-local static keeps one process-wide gate without adding a
+  // new filesystem implementation or changing the virtual interface.
+  static void SetRecoveryWriteBlocked(bool blocked) {
+    RecoveryWriteBlockedStorage() = blocked;
+  }
+  static bool RecoveryWriteBlocked() { return RecoveryWriteBlockedStorage(); }
+
   virtual FileHandle Open(const char *name, const char *mode) = 0;
   virtual bool read(int index, void *data) {
     return false;
@@ -105,6 +113,10 @@ protected:
   }
 
 private:
+  static bool &RecoveryWriteBlockedStorage() {
+    static bool blocked = false;
+    return blocked;
+  }
   DirectoryListStatus lastListDirectoryStatus_ = DirectoryListStatus::Ok;
 };
 

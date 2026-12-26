@@ -7,6 +7,7 @@
 #include "Application/Persistency/PersistencyService.h"
 #include "boundary_test_utils.h"
 #include "doctest/doctest.h"
+#include <string>
 
 TEST_CASE("PersistencyService deletes projects using explicit absolute paths") {
   BoundaryTestEnvironment env;
@@ -143,4 +144,61 @@ TEST_CASE("PersistencyService save-as copies project samples from explicit "
                                  "/projects/copy/samples/kick.wav" &&
                              entry.success;
                     }));
+}
+
+TEST_CASE("Startup recovery scan covers project replacement candidates") {
+  BoundaryTestEnvironment env;
+  env.fs.AddDirectory("/projects");
+  env.fs.AddDirectory("/projects/demo");
+  CHECK_FALSE(PersistencyService::HasRecoveryMetadata());
+
+  env.fs.AddFile("/projects/demo/ptsav.dat.tmp__", "partial");
+  CHECK(PersistencyService::HasRecoveryMetadata());
+  CHECK(env.fs.exists("/projects/demo/ptsav.dat.tmp__"));
+}
+
+TEST_CASE("Startup recovery scan covers config replacement candidates") {
+  BoundaryTestEnvironment env;
+  env.fs.AddFile("/.config.xml.bak_", "previous");
+  CHECK(PersistencyService::HasRecoveryMetadata());
+  CHECK(env.fs.exists("/.config.xml.bak_"));
+}
+
+TEST_CASE(
+    "PersistencyService prefers autosave when present and validates project") {
+  BoundaryTestEnvironment env;
+  PersistencyService *persistency = PersistencyService::GetInstance();
+  env.fs.AddDirectory("/projects");
+  env.fs.AddDirectory("/projects/demo");
+  env.fs.AddFile("/projects/demo/ptsav.dat", "<PICOTRACKER/>");
+  env.fs.AddFile("/projects/demo/" AUTO_SAVE_FILENAME, "<PICOTRACKER/>");
+
+  CHECK(persistency->ValidateProject("demo"));
+  CHECK(persistency->Load("demo") == PERSIST_LOADED);
+  CHECK(std::any_of(env.fs.operationLog().begin(), env.fs.operationLog().end(),
+                    [](const FakeFileSystemOperation &entry) {
+                      return entry.type == FakeFileSystemOperationType::Open &&
+                             entry.resolvedPath ==
+                                 "/projects/demo/" AUTO_SAVE_FILENAME &&
+                             entry.success;
+                    }));
+}
+
+TEST_CASE("Project persistence rejects unsafe and overlong names") {
+  BoundaryTestEnvironment env;
+  PersistencyService *persistency = PersistencyService::GetInstance();
+  CHECK(persistency->SaveProjectState("../escape") == PERSIST_ERROR);
+  CHECK(persistency->SaveProjectState("..") == PERSIST_ERROR);
+  CHECK(persistency->SaveProjectState("bad/name") == PERSIST_ERROR);
+  CHECK(persistency->SaveProjectState("bad:name") == PERSIST_ERROR);
+  const std::string overlong(MAX_PROJECT_NAME_LENGTH + 1, 'a');
+  CHECK(persistency->SaveProjectState(overlong.c_str()) == PERSIST_ERROR);
+  CHECK(persistency->Load("../escape") == PERSIST_LOAD_FAILED);
+  CHECK_FALSE(persistency->DeleteProject("../escape"));
+  CHECK_FALSE(persistency->ClearAutosave("../escape"));
+  CHECK_FALSE(env.fs.exists("/escape"));
+  CHECK_FALSE(env.fs.exists("/projects/escape"));
+
+  CHECK(persistency->SaveProjectState("demo") == PERSIST_SAVED);
+  CHECK(env.fs.exists("/.current"));
 }

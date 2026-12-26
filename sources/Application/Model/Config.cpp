@@ -19,6 +19,7 @@
 #include "Externals/etl/include/etl/string_utilities.h"
 #include "System/Console/Trace.h"
 #include "System/Console/nanoprintf.h"
+#include "System/FileSystem/CheckedFile.h"
 #include "System/FileSystem/FileSystem.h"
 #include "System/FileSystem/I_File.h"
 #include "System/FileSystem/PathUtils.h"
@@ -344,6 +345,15 @@ static const ConfigParam configParams[] = {
      false},
 };
 
+bool Config::startupRecoveryRequired_ = false;
+
+void Config::SetStartupRecoveryRequired(bool required) {
+  startupRecoveryRequired_ = required;
+  FileSystem::SetRecoveryWriteBlocked(required);
+}
+
+bool Config::StartupRecoveryRequired() { return startupRecoveryRequired_; }
+
 Config::Config()
     : VariableContainer(&variables_),
       background_(FourCC::VarBGColor,
@@ -421,20 +431,70 @@ Config::Config()
   variables_.push_back(&recordLineGain_);
   variables_.push_back(&recordMicGain_);
 
+  if (startupRecoveryRequired_) {
+    Trace::Error("CONFIG Startup recovery required; config load/write blocked");
+    return;
+  }
+
+  auto fs = FileSystem::GetInstance();
+  bool configMissing = true;
+#if defined(ADV)
+  if (fs == nullptr) {
+    SetStartupRecoveryRequired(true);
+    return;
+  }
+  if (CheckedFile::HasReplacementSidecars(fs, CONFIG_FILE_PATH)) {
+    Trace::Error("CONFIG Replacement candidates require recovery");
+    SetStartupRecoveryRequired(true);
+    return;
+  }
+  const auto configFingerprint =
+      CheckedFile::FingerprintFile(fs, CONFIG_FILE_PATH);
+  if (configFingerprint.status ==
+      CheckedFile::FileFingerprintStatus::Unreadable) {
+    Trace::Error("CONFIG Could not fingerprint the existing config");
+    SetStartupRecoveryRequired(true);
+    return;
+  }
+  configMissing =
+      configFingerprint.status == CheckedFile::FileFingerprintStatus::Missing;
+#endif
+
   PersistencyDocument doc;
 
   if (!doc.Load(CONFIG_FILE_PATH)) {
+    if (!configMissing) {
+      Trace::Error("CONFIG Existing config is unreadable or invalid");
+      SetStartupRecoveryRequired(true);
+      return;
+    }
     Trace::Error("CONFIG Could not open file for reading: %s",
                  CONFIG_FILE_PATH);
+#if defined(ADV)
+    if (!Save()) {
+      SetStartupRecoveryRequired(true);
+    }
+#else
     Save(); // and write the defaults to SDCard
+#endif
     return;
   }
 
   bool elem = doc.FirstChild();
   if (!elem || strcmp(doc.ElemName(), "CONFIG")) {
+    if (!configMissing) {
+      Trace::Error("CONFIG Bad config.xml format; recovery required");
+      SetStartupRecoveryRequired(true);
+      return;
+    }
     Trace::Log("CONFIG", "Bad config.xml format!");
-    // TODO: need show user some UI that config file is invalid
+#if defined(ADV)
+    if (!Save()) {
+      SetStartupRecoveryRequired(true);
+    }
+#else
     Save(); // and write the defaults to SDCard
+#endif
     return;
   }
 
@@ -504,18 +564,15 @@ bool Config::IsInstrumentAuditionEnabled() {
 }
 
 bool Config::Save() {
-  auto fs = FileSystem::GetInstance();
-  auto fp = fs->Open(CONFIG_FILE_PATH, "w");
-  if (!fp) {
-    Trace::Error("Could not open file for writing: %s", CONFIG_FILE_PATH);
+  if (startupRecoveryRequired_) {
     return false;
   }
-  Trace::Log("PERSISTENCYSERVICE", "Opened Proj File: %s", CONFIG_FILE_PATH);
-  tinyxml2::XMLPrinter printer(fp.get());
-
-  SaveContent(&printer);
-
-  return fp->Sync();
+  return CheckedFile::WriteWithAndReplace(
+      FileSystem::GetInstance(), CONFIG_FILE_PATH, [this](I_File *file) {
+        tinyxml2::XMLPrinter printer(file);
+        SaveContent(&printer);
+        return !printer.HadError();
+      });
 }
 
 // Write color variables to an XMLPrinter using the same format as in
@@ -792,17 +849,16 @@ bool Config::ExportTheme(const char *themeName, bool overwrite) {
     return false;
   }
 
-  // Open the file for writing
-  auto fp = fs->Open(path.c_str(), "w");
-  if (!fp) {
-    Trace::Error("Failed to open theme file for writing: %s", path.c_str());
+  const bool exported = CheckedFile::WriteWithAndReplace(
+      fs, path.c_str(), [this, themeName](I_File *file) {
+        tinyxml2::XMLPrinter printer(file);
+        SaveTheme(&printer, themeName);
+        return !printer.HadError();
+      });
+  if (!exported) {
+    Trace::Error("Failed to export theme file: %s", path.c_str());
     return false;
   }
-
-  tinyxml2::XMLPrinter printer(fp.get());
-
-  // Use the SaveTheme method to save the theme data
-  SaveTheme(&printer, themeName);
 
   Trace::Log("CONFIG", "Successfully exported theme to: %s", path.c_str());
   return true;

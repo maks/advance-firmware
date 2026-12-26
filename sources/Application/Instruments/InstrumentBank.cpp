@@ -220,12 +220,16 @@ void InstrumentBank::RestoreContent(PersistencyDocument *doc) {
 
 void InstrumentBank::Init() {}
 
-void InstrumentBank::ResolveStreamSamples(const char *projectName) {
+bool InstrumentBank::ResolveStreamSamples(const char *projectName) {
+  bool resolved = true;
   for (auto *instrument : instruments_) {
-    if (instrument->GetType() == IT_SD_SAMPLER) {
-      static_cast<SDSamplerInstrument *>(instrument)->ResolveAsset(projectName);
+    if (instrument->GetType() == IT_SD_SAMPLER && !instrument->IsEmpty()) {
+      resolved = static_cast<SDSamplerInstrument *>(instrument)
+                     ->ResolveAsset(projectName) &&
+                 resolved;
     }
   }
+  return resolved;
 }
 
 void InstrumentBank::DetachStreamSamples() {

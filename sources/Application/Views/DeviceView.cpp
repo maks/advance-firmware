@@ -15,6 +15,7 @@
 #if defined(ADV)
 #include "Adapters/adv/audio/tlv320aic3204.h"
 #include "Adapters/adv/usb/usb_audio_handoff.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #endif
 #include "Application/AppWindow.h"
 #include "Application/Model/FirmwareVersion.h"
@@ -117,6 +118,24 @@ static void BootselCallback(View &v, ModalView &dialog) {
   }
 };
 
+#if defined(ADV)
+static void UsbDiskCallback(View &v, ModalView &dialog) {
+  if (dialog.GetReturnCode() != MBL_YES) {
+    return;
+  }
+  AppWindow *app = AppWindow::GetInstance();
+  if (app == nullptr || !app->PrepareForUsbDiskAccess() ||
+      !AdvSdAccessRequestEnable()) {
+    if (app != nullptr && !AdvSdAccessReconciliationPending()) {
+      app->CancelUsbDiskPreparation();
+    }
+    MessageBox *mb =
+        MessageBox::Create(v, "Could not prepare USB disk", MBBF_OK);
+    v.DoModal(mb);
+  }
+}
+#endif
+
 DeviceView::DeviceView(GUIWindow &w, ViewData *data) : FieldView(w, data) {
 
   GUIPoint position = GetAnchor();
@@ -207,8 +226,17 @@ DeviceView::DeviceView(GUIWindow &w, ViewData *data) : FieldView(w, data) {
   fieldList_.insert(fieldList_.end(), &(*actionField_.rbegin()));
   (*actionField_.rbegin()).AddObserver(*this);
 
-  // y=17 -> y=20, just above Battery health (y=21)
-  position._y += 3;
+#if defined(ADV)
+  position._y += 2;
+  actionField_.emplace_back("USB Disk: Off", FourCC::ActionUsbDiskAccess,
+                            position);
+  fieldList_.insert(fieldList_.end(), &(*actionField_.rbegin()));
+  (*actionField_.rbegin()).AddObserver(*this);
+  usbDiskActionIndex_ = actionField_.size() - 1;
+#endif
+
+  // Keep Credits at its established row above the lower information strip.
+  position._y = 17;
   actionField_.emplace_back("Credits", FourCC::ActionShowCredits, position);
   actionField_.back().SetTextRegion(TEXT_REGION_BODY_LOWER, 4, 17);
   fieldList_.insert(fieldList_.end(), &(*actionField_.rbegin()));
@@ -226,6 +254,19 @@ void DeviceView::ProcessButtonMask(unsigned short mask, bool pressed) {
 
   if (!pressed)
     return;
+
+#if defined(ADV)
+  AdvSdAccessSnapshot sdSnapshot;
+  AdvSdAccessGetSnapshot(&sdSnapshot);
+  if (sdSnapshot.state != ADV_SD_ACCESS_LOCAL &&
+      (mask & (EPBM_PLAY | EPBM_NAV | EPBM_EDIT)) != 0) {
+    return;
+  }
+  if (sdSnapshot.reconciliationPending &&
+      (mask & (EPBM_PLAY | EPBM_EDIT)) != 0) {
+    return;
+  }
+#endif
 
   FieldView::ProcessButtonMask(mask, pressed);
 
@@ -269,6 +310,70 @@ void DeviceView::AnimationUpdate() {
 #endif
 
 #if defined(ADV)
+  AdvSdAccessSnapshot sdSnapshot;
+  AdvSdAccessGetSnapshot(&sdSnapshot);
+  if (sdSnapshot.usbTransferCount != usbDiskLastTransferCount_) {
+    usbDiskLastTransferCount_ = sdSnapshot.usbTransferCount;
+    usbDiskActivityFrames_ = 15;
+  } else if (usbDiskActivityFrames_ > 0) {
+    --usbDiskActivityFrames_;
+  }
+  ++usbDiskAnimPhase_;
+  static constexpr const char *kDots[4] = {"", ".", "..", "..."};
+  const char *dots = kDots[(usbDiskAnimPhase_ >> 3) & 0x3];
+  char diskNameBuf[32];
+  const char *diskName = "USB Disk: Off";
+  switch (sdSnapshot.state) {
+  case ADV_SD_ACCESS_PREPARING:
+    usbDiskActivityFrames_ = 0;
+    diskName = "USB Disk: Preparing";
+    break;
+  case ADV_SD_ACCESS_EXPORTING:
+    usbDiskActivityFrames_ = 0;
+    npf_snprintf(diskNameBuf, sizeof(diskNameBuf), "USB Disk: Connecting%s",
+                 dots);
+    diskName = diskNameBuf;
+    break;
+  case ADV_SD_ACCESS_EXPORTED:
+    if (sdSnapshot.ejectPending) {
+      usbDiskActivityFrames_ = 0;
+      diskName = "Eject on computer";
+    } else if (usbDiskActivityFrames_ > 0) {
+      npf_snprintf(diskNameBuf, sizeof(diskNameBuf), "USB Disk: Accessing%s",
+                   dots);
+      diskName = diskNameBuf;
+    } else {
+      diskName =
+          sdSnapshot.writable ? "USB Disk: On - eject" : "USB Disk: Read-only";
+    }
+    break;
+  case ADV_SD_ACCESS_RETURNING:
+    usbDiskActivityFrames_ = 0;
+    diskName = "USB Disk: Restoring";
+    break;
+  case ADV_SD_ACCESS_RECOVERY:
+    usbDiskActivityFrames_ = 0;
+    diskName = "USB Disk: Check card";
+    break;
+  case ADV_SD_ACCESS_LOCAL:
+  default:
+    usbDiskActivityFrames_ = 0;
+    if (sdSnapshot.reconciliationPending) {
+      diskName = "USB Disk: Reloading";
+    } else if (!AdvUsbDeviceEnumerated() || !AdvSdCardMounted()) {
+      diskName = "USB Disk: No host";
+    } else if (Player::GetInstance()->IsRunning() || IsRecordingActive()) {
+      diskName = "USB Disk: Busy";
+    }
+    break;
+  }
+  if (std::strcmp(diskName, usbDiskActionName_) != 0) {
+    std::strncpy(usbDiskActionName_, diskName, sizeof(usbDiskActionName_) - 1);
+    usbDiskActionName_[sizeof(usbDiskActionName_) - 1] = '\0';
+    actionField_[usbDiskActionIndex_].SetName(usbDiskActionName_);
+    SetDirty(true);
+  }
+
   // Poll atomic USB state from the GUI task, including when playback is
   // stopped. USB callbacks must never draw or access view state directly.
   const bool inactive =
@@ -365,6 +470,55 @@ void DeviceView::Update(Observable &, I_ObservableData *data) {
   Player *player = Player::GetInstance();
 
   switch (fourcc) {
+#if defined(ADV)
+  case FourCC::ActionUsbDiskAccess: {
+    AdvSdAccessSnapshot sdSnapshot;
+    AdvSdAccessGetSnapshot(&sdSnapshot);
+    if (sdSnapshot.reconciliationPending) {
+      // The normal path reloads automatically; selecting the action retries a
+      // failed reload without offering a RAM-preservation choice.
+      if (AppWindow *app = AppWindow::GetInstance()) {
+        app->RetryUsbDiskReload();
+      }
+      return;
+    }
+    if (sdSnapshot.state == ADV_SD_ACCESS_EXPORTED &&
+        AdvUsbDeviceEnumerated()) {
+      MessageBox *mb =
+          MessageBox::Create(*this, "eject on computer \n when done", MBBF_OK);
+      DoModal(mb);
+      return;
+    }
+    if (sdSnapshot.state != ADV_SD_ACCESS_LOCAL) {
+      MessageBox *mb =
+          MessageBox::Create(*this,
+                             sdSnapshot.state == ADV_SD_ACCESS_EXPORTED
+                                 ? "Eject USB disk on computer first"
+                                 : "USB disk session is not ready",
+                             MBBF_OK);
+      DoModal(mb);
+      return;
+    }
+    if (Player::GetInstance()->IsRunning() || IsRecordingActive() ||
+        IsSavingRecording()) {
+      MessageBox *mb =
+          MessageBox::Create(*this, "Stop playback/recording first", MBBF_OK);
+      DoModal(mb);
+      return;
+    }
+    if (!AdvUsbDeviceEnumerated() || !AdvSdCardMounted()) {
+      MessageBox *mb = MessageBox::Create(
+          *this, "Connect USB host and insert SD card", MBBF_OK);
+      DoModal(mb);
+      return;
+    }
+    MessageBox *mb =
+        MessageBox::Create(*this, "USB disk pauses tracker use.",
+                           "Eject on computer when done?", MBBF_YES | MBBF_NO);
+    DoModal(mb, ModalViewCallback::create<&UsbDiskCallback>());
+    return;
+  }
+#endif
   case FourCC::ActionBootSelect: {
     if (!player->IsRunning()) {
       MessageBox *mb = MessageBox::Create(*this, "Reboot and lose changes?",
@@ -468,20 +622,28 @@ void DeviceView::addSwatchField(ColorDefinition color, GUIPoint position) {
 
 void DeviceView::OnFocus() { setTitle(etl::string<23>("Device")); }
 
-void DeviceView::OnFocusLost() {
+bool DeviceView::SaveConfigForExport() {
+#if defined(ADV)
+  if (AdvSdAccessReconciliationPending()) {
+    return false;
+  }
+#endif
   if (IsSavingRecording()) {
     Trace::Log("DEVICEVIEW",
                "Skipping device config save while recording is being saved");
-    return;
+    return false;
   }
 
   if (configDirty_) {
     Config *config = Config::GetInstance();
     if (!config->Save()) {
       Trace::Error("DEVICEVIEW", "Failed to save device config on focus lost");
-      return;
+      return false;
     }
     Trace::Log("DEVICEVIEW", "Saved device config on focus lost");
     configDirty_ = false;
   }
+  return true;
 }
+
+void DeviceView::OnFocusLost() { (void)SaveConfigForExport(); }

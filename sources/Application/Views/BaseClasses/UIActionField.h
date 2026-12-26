@@ -22,6 +22,7 @@ public:
   virtual void ProcessArrow(unsigned short mask){};
   virtual void OnClick();
   const char *GetString();
+  void SetName(const char *name) { name_ = name; }
 
 protected:
   const char *name_;

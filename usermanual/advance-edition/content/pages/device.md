@@ -54,6 +54,14 @@ The [official picoTracker remote UI web application is available here](https://u
 
 ***NOTE:*** The remote ui webapp ONLY works in _Chromium_ based _desktop_ browsers.
 
+## USB disk access
+
+The **USB Disk** action on the Device screen lets a computer access the inserted SD card as a USB mass-storage device. Connecting a USB host or inserting a card does not enable access by itself; use this action to prepare and export the card. Tracker writing and project changes are paused while the session is active.
+
+When finished, select the action again and eject the disk from the computer before disconnecting USB. The Device screen shows **Preparing**, **Connecting**, **Restoring**, **Reloading**, or **Check card** while the firmware is changing ownership and revalidating the card. Card removal and reinsertion must also be followed by the recovery flow; do not remove the card simply to return control to the tracker.
+
+After the Advance returns from a USB disk session, it automatically reloads the current project from the remounted SD card using the normal autosave-first selection. Ordinary tracker writes remain blocked until that reload succeeds; if the project cannot be loaded, select the USB Disk action to retry or use the card recovery flow before saving.
+
 ## Instrument Audition
 
 This setting enables or disables automatic instrument audition when you edit sound-changing parameters in the Instrument and Voice screens. It is `On` by default.

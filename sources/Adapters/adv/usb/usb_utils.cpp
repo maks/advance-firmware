@@ -12,6 +12,7 @@
 #include "Adapters/adv/system/advUsbRoleManager.h"
 #include "Adapters/adv/system/charger.h"
 #include "Adapters/adv/usb/usb_audio_handoff.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "FreeRTOS.h"
 #include "Services/Midi/ControlSurface/ControlSurfaceBindings.h"
 #include "Services/Midi/MidiMessage.h"
@@ -346,10 +347,45 @@ void pumpUSBMidiTxQueue() {
   }
 }
 
+bool usbRestartDeviceStack(void) {
+  if (tuh_inited()) {
+    return false;
+  }
+
+  if (tud_inited()) {
+    if (!tud_deinit(0)) {
+      Trace::Error("USBDisk: failed to deinit device stack");
+      return false;
+    }
+    // Keep D+ detached long enough for the host hub to register a clean
+    // disconnect before re-enumerating with the new USB personality.
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+  resetUSBMidiSoftwareState();
+
+  const tusb_rhport_init_t deviceInit = {
+      .role = TUSB_ROLE_DEVICE,
+      .speed = TUSB_SPEED_AUTO,
+  };
+  if (!tusb_init(0, &deviceInit)) {
+    Trace::Error("USBDisk: failed to restart device stack");
+    return false;
+  }
+  return tud_connect();
+}
+
 void handleUSBInterrupts() {
+  AdvSdAccessService();
   updateUsbHostEnumerationTimeoutState();
   if (tuh_inited()) {
     tuh_task_ext(kUsbTaskTimeoutMs, false);
+    return;
+  }
+
+  if (tud_inited() && AdvUsbMscPersonality() != 0) {
+    // MSC is a separate single-interface personality. Do not service audio,
+    // MIDI or CDC interfaces which are absent from this descriptor set.
+    tud_task_ext(kUsbTaskTimeoutMs, false);
     return;
   }
 
@@ -395,7 +431,14 @@ extern "C" void tud_event_hook_cb(uint8_t rhport, uint32_t eventId,
   (void)inIsr;
   // This hook may run in the interrupt. These operations only change atomic
   // state; FIFO and queue resets remain owned by the USB task.
-  if (eventId == DCD_EVENT_BUS_RESET || eventId == DCD_EVENT_UNPLUGGED) {
+  if (eventId == DCD_EVENT_BUS_RESET) {
+    AdvSdAccessTransportReset();
+    usbMasterAudioSetConfigured(0);
+    usbMasterAudioSetStreaming(0);
+    usbMasterAudioSetSuspended(0);
+    usbMasterAudioReset();
+  } else if (eventId == DCD_EVENT_UNPLUGGED) {
+    AdvSdAccessTransportUnplugged();
     usbMasterAudioSetConfigured(0);
     usbMasterAudioSetStreaming(0);
     usbMasterAudioSetSuspended(0);
@@ -409,22 +452,32 @@ extern "C" void tud_event_hook_cb(uint8_t rhport, uint32_t eventId,
 }
 
 extern "C" void tud_mount_cb(void) {
-  usbMasterAudioSetSuspended(0);
-  usbMasterAudioSetConfigured(1);
+  if (AdvUsbMscPersonality() == 0) {
+    usbMasterAudioSetSuspended(0);
+    usbMasterAudioSetConfigured(1);
+  }
+  AdvSdAccessUsbMounted();
 }
 
 extern "C" void tud_umount_cb(void) {
   usbMasterAudioSetConfigured(0);
   usbMasterAudioSetStreaming(0);
   usbMasterAudioReset();
+  AdvSdAccessUsbUnmounted();
 }
 
 extern "C" void tud_suspend_cb(bool remoteWakeupEnabled) {
   (void)remoteWakeupEnabled;
-  usbMasterAudioSetSuspended(1);
+  if (AdvUsbMscPersonality() == 0) {
+    usbMasterAudioSetSuspended(1);
+  }
 }
 
-extern "C" void tud_resume_cb(void) { usbMasterAudioSetSuspended(0); }
+extern "C" void tud_resume_cb(void) {
+  if (AdvUsbMscPersonality() == 0) {
+    usbMasterAudioSetSuspended(0);
+  }
+}
 
 extern "C" void tuh_midi_mount_cb(uint8_t idx,
                                   const tuh_midi_mount_cb_t *mount_cb_data) {

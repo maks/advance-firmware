@@ -56,7 +56,13 @@ extern "C" {
 #endif
 //------------- CLASS -------------//
 #define CFG_TUD_CDC 1
-#define CFG_TUD_MSC 0
+#define CFG_TUD_MSC 1
+// Use a 32 KB (64-sector) MSC endpoint buffer in non-cacheable SDRAM so
+// SDMMC1 IDMA can transfer multi-block reads/writes directly without bouncing
+// through the 4 KB AXI scratch buffer or consuming scarce AXI/D2 SRAM.
+#define CFG_TUD_MSC_EP_BUFSIZE 32768
+#define CFG_TUD_MSC_MEM_SECTION                                                \
+  __attribute__((section(".SDRAM1_NC"), aligned(32)))
 #define CFG_TUD_HID 0
 #define CFG_TUD_MIDI 1
 #define CFG_TUD_AUDIO 1

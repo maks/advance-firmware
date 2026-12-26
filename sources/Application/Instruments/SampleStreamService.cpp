@@ -42,6 +42,7 @@ StreamWorkerStorage workerStorage
     __attribute__((section(".RAM_D3"), aligned(8)));
 QueueHandle_t requestQueue = nullptr;
 TaskHandle_t workerTask = nullptr;
+std::atomic<bool> acceptingReads{true};
 
 void complete(const StreamRequest &request, uint8_t state) {
   request.state_->store(state, std::memory_order_release);
@@ -162,6 +163,41 @@ bool SampleStreamService::Start() {
   return workerTask != nullptr;
 }
 
+bool SampleStreamService::Flush() {
+  if (requestQueue == nullptr) {
+    acceptingReads.store(false, std::memory_order_release);
+    return true;
+  }
+
+  std::atomic<uint8_t> state{0};
+  std::atomic<uint16_t> pending{0};
+  StreamRequest request{};
+  request.bytes_ = 0;
+  request.state_ = &state;
+  request.pending_ = &pending;
+
+  // The queue is FIFO. Closing the gate before enqueueing this request means
+  // every earlier read finishes before the worker closes its file cache, and
+  // no later read can be added behind it.
+  taskENTER_CRITICAL();
+  acceptingReads.store(false, std::memory_order_release);
+  pending.fetch_add(1, std::memory_order_relaxed);
+  const BaseType_t queued = xQueueSend(requestQueue, &request, 0);
+  taskEXIT_CRITICAL();
+  if (queued != pdTRUE) {
+    pending.fetch_sub(1, std::memory_order_relaxed);
+    acceptingReads.store(true, std::memory_order_release);
+    return false;
+  }
+
+  Wait(pending);
+  return state.load(std::memory_order_acquire) == 2;
+}
+
+void SampleStreamService::Resume() {
+  acceptingReads.store(true, std::memory_order_release);
+}
+
 bool SampleStreamService::Read(const char *path, uint32_t offset,
                                void *destination, uint32_t bytes,
                                std::atomic<uint8_t> &state,
@@ -179,11 +215,15 @@ bool SampleStreamService::Read(const char *path, uint32_t offset,
   request.destination_ = destination;
   request.state_ = &state;
   request.pending_ = &pending;
+  // Read is called by the audio task and during preload. Serialize admission,
+  // telemetry and enqueue so Flush cannot race a new request into the queue.
+  taskENTER_CRITICAL();
+  if (!acceptingReads.load(std::memory_order_relaxed)) {
+    taskEXIT_CRITICAL();
+    return false;
+  }
   state.store(1, std::memory_order_relaxed);
   pending.fetch_add(1, std::memory_order_relaxed);
-  // Read is called by the audio task and during preload. Serialize telemetry
-  // with the enqueue so the worker cannot consume before measuring depth.
-  taskENTER_CRITICAL();
   const BaseType_t queued = xQueueSend(requestQueue, &request, 0);
   const uint32_t depth = uxQueueMessagesWaiting(requestQueue);
   if (depth > streamingPerf.queueHighWater) {
@@ -229,6 +269,10 @@ void SampleStreamService::Release(std::atomic<uint16_t> &pending,
 #else
 
 bool SampleStreamService::Start() { return true; }
+
+bool SampleStreamService::Flush() { return true; }
+
+void SampleStreamService::Resume() {}
 
 bool SampleStreamService::Read(const char *path, uint32_t offset,
                                void *destination, uint32_t bytes,

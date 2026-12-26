@@ -21,6 +21,7 @@ public:
   void rmdir(const char *path);
   void shutdown();
   void readBattery();
+  void usbDisk(const char *arg);
 
 private:
   int lp_ = 0;

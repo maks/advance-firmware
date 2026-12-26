@@ -34,6 +34,9 @@
 #include "Services/Midi/MidiService.h"
 #include "System/System/System.h"
 #include <etl/to_string.h>
+#if defined(ADV)
+#include "Adapters/adv/usb/usb_disk.h"
+#endif
 
 static void SaveAsOverwriteCallback(View &v, ModalView &dialog);
 
@@ -92,6 +95,12 @@ static bool SaveAsProject(ProjectView &projectView) {
   const auto projName = projectView.getProjectName();
   const auto oldProjName = projectView.getOldProjectName();
 
+#if defined(ADV)
+  if (AdvSdAccessReconciliationPending()) {
+    return false;
+  }
+#endif
+
   if (persist->Save(projName.c_str(), oldProjName.c_str(), true) !=
       PERSIST_SAVED) {
     Trace::Error("failed to save renamed project %s [old: %s]",
@@ -102,15 +111,15 @@ static bool SaveAsProject(ProjectView &projectView) {
   if (persist->SaveProjectState(projName.c_str()) != PERSIST_SAVED) {
     Trace::Error("Failed to save project state");
     return false;
-  } else {
-    if (!oldProjName.empty() && oldProjName != projName) {
-      persist->ClearAutosave(oldProjName.c_str());
-    }
-    Trace::Log("PROJECTVIEW-STATIC", "SAVED_AS:%s", projName.c_str());
-    projectView.clearSaveAsFlag();
-    // Update the app's original directory name so future operations use it
-    AppWindow::GetInstance()->originalProjectName_ = projName;
   }
+
+  if (!oldProjName.empty() && oldProjName != projName) {
+    persist->ClearAutosave(oldProjName.c_str());
+  }
+  Trace::Log("PROJECTVIEW-STATIC", "SAVED_AS:%s", projName.c_str());
+  projectView.clearSaveAsFlag();
+  // Update the app's original directory name so future operations use it
+  AppWindow::GetInstance()->originalProjectName_ = projName;
   return true;
 }
 

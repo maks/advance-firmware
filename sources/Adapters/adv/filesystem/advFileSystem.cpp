@@ -11,6 +11,7 @@
  */
 
 #include "advFileSystem.h"
+#include "Adapters/adv/usb/usb_disk.h"
 #include "Externals/etl/include/etl/pool.h"
 #include "Externals/etl/include/etl/string_utilities.h"
 #include "FileHandle.h"
@@ -35,10 +36,30 @@ static etl::pool<PI_File, FF_FS_LOCK> filePool;
 
 namespace {
 
+PI_File *activeFiles = nullptr;
+
+bool sdCardMounted = false;
+FRESULT sdCardMountResult = FR_NOT_ENABLED;
+
 static constexpr uint32_t FileCopyBufferSize = 64U * 1024U;
 
 static BYTE fileCopyBuffer[FileCopyBufferSize]
     __attribute__((section(".SDRAM1_NC"))) __attribute__((aligned(32)));
+
+class LocalOperation {
+public:
+  explicit LocalOperation(bool write = false, bool cleanup = false)
+      : active_(AdvSdAccessLocalOperationBegin(write, cleanup)) {}
+  ~LocalOperation() {
+    if (active_) {
+      AdvSdAccessLocalOperationEnd();
+    }
+  }
+  bool active() const { return active_; }
+
+private:
+  bool active_;
+};
 
 bool matchesFilter(const FileSystemPath::PathString &entryName,
                    const FileSystemPath::PathString &filter) {
@@ -61,28 +82,80 @@ bool matchesFilter(const FileSystemPath::PathString &entryName,
 
 } // namespace
 
-advFileSystem::advFileSystem() {
-
-  // Link FatFs driver
-  FATFS_LinkDriver(&SD_DMA_Driver, SDPath);
-
-  // Check for the common case, FAT filesystem as first partition
-  Trace::Log("FILESYSTEM", "Try to mount SD Card");
-  if (f_mount(&SDFatFS, (TCHAR const *)SDPath, 0) == FR_OK) {
-    Trace::Log("FILESYSTEM", "Mounted SD Card FAT Filesystem first partition");
-    return;
+bool MountSdCard() {
+  sdCardMounted = false;
+  sdCardMountResult = f_mount(&SDFatFS, (TCHAR const *)SDPath, 1);
+  if (sdCardMountResult != FR_OK) {
+    Trace::Error("FILESYSTEM: Mount failed err:%d",
+                 static_cast<int>(sdCardMountResult));
+    (void)f_mount(nullptr, (TCHAR const *)SDPath, 0);
+    return false;
   }
-  // Do we have any kind of card?
-  // TODO: Check SD_DET pin
-  //  if (!sd.card() || sd.sdErrorCode() != 0) {
-  //    Trace::Log("FILESYSTEM", "No SD Card present");
-  //    return;
-  //  }
+
+  DIR root = {};
+  sdCardMountResult = f_opendir(&root, (TCHAR const *)"/");
+  if (sdCardMountResult == FR_OK) {
+    sdCardMountResult = f_closedir(&root);
+  }
+  if (sdCardMountResult != FR_OK) {
+    Trace::Error("FILESYSTEM: Root validation failed err:%d",
+                 static_cast<int>(sdCardMountResult));
+    (void)f_mount(nullptr, (TCHAR const *)SDPath, 0);
+    return false;
+  }
+
+  sdCardMounted = true;
+  Trace::Log("FILESYSTEM", "Mounted and validated SD Card");
+  return true;
+}
+
+void UnmountSdCard() {
+  (void)f_mount(nullptr, (TCHAR const *)SDPath, 0);
+  sdCardMounted = false;
+  sdCardMountResult = FR_NOT_ENABLED;
+}
+
+bool ReinitializeSdCard() {
+  UnmountSdCard();
+  FATFS_UnLinkDriver(SDPath);
+  (void)HAL_SD_DeInit(&hsd1);
+  MX_SDMMC1_SD_Init();
+  FATFS_LinkDriver(&SD_DMA_Driver, SDPath);
+  if ((SD_DMA_Driver.disk_initialize(0) & STA_NOINIT) != 0) {
+    return false;
+  }
+  return MountSdCard();
+}
+
+void InvalidateLocalFiles() {
+  taskENTER_CRITICAL();
+  while (activeFiles != nullptr) {
+    PI_File *file = activeFiles;
+    // The volume is already unmounted or the card is physically absent. Do
+    // not call f_close on a stale FIL object; just release its pool storage.
+    file->isOpen_ = false;
+    file->closeFailed_ = false;
+    file->writeFailed_ = false;
+    file->finalizationFailed_ = false;
+    file->operationError_ = FR_NOT_READY;
+    filePool.destroy(file);
+  }
+  taskEXIT_CRITICAL();
+  AdvSdAccessLocalHandlesInvalidated();
+}
+
+bool IsSdCardMounted() { return sdCardMounted; }
+
+FRESULT GetSdCardMountResult() { return sdCardMountResult; }
+
+advFileSystem::advFileSystem() {
+  FATFS_LinkDriver(&SD_DMA_Driver, SDPath);
+  (void)MountSdCard();
 }
 
 bool advFileSystem::isExFat() {
 #if FF_FS_EXFAT
-  return SDFatFS.fs_type == FS_EXFAT;
+  return sdCardMounted && SDFatFS.fs_type == FS_EXFAT;
 #else
   return false;
 #endif
@@ -92,8 +165,8 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
   const bool hasPlus = (mode != nullptr) && (std::strchr(mode, '+') != nullptr);
   BYTE rmode = 0;
 
-  if (!mode || !*mode) {
-    Trace::Error("Invalid mode: %s", mode ? mode : "(null)");
+  if (name == nullptr || *name == '\0' || mode == nullptr || !*mode) {
+    Trace::Error("Invalid file name or mode: %s", mode ? mode : "(null)");
     return FileHandle();
   }
 
@@ -110,6 +183,15 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
     Trace::Error("Invalid mode: %s", mode);
     return FileHandle();
   }
+  const bool writable = (rmode & FA_WRITE) != 0;
+  if (writable && FileSystem::RecoveryWriteBlocked()) {
+    return FileHandle();
+  }
+  LocalOperation operation(writable);
+  if (!operation.active()) {
+    return FileHandle();
+  }
+
   FIL cwd;
   PI_File *wFile = 0;
   FRESULT res = f_open(&cwd, name, rmode);
@@ -124,7 +206,7 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
     return FileHandle();
   }
   taskENTER_CRITICAL();
-  wFile = filePool.create(cwd);
+  wFile = filePool.create(cwd, writable);
   taskEXIT_CRITICAL();
   if (wFile == nullptr) {
     // Avoid leaking an open FATFS object when the pool is exhausted.
@@ -133,6 +215,7 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
                  static_cast<int>(FF_FS_LOCK));
     return FileHandle();
   }
+  AdvSdAccessLocalHandleOpened();
   return MakeFileHandle(wFile);
 }
 
@@ -156,6 +239,12 @@ bool advFileSystem::ListDirectoryPage(const char *absoluteDir,
                                       const char *filter, bool directoriesOnly,
                                       bool includeHidden, size_t offset,
                                       size_t &totalMatches) {
+  LocalOperation operation;
+  totalMatches = 0;
+  if (!operation.active()) {
+    SetLastListDirectoryStatus(DirectoryListStatus::Error);
+    return false;
+  }
   SetLastListDirectoryStatus(DirectoryListStatus::Ok);
   totalMatches = 0;
 
@@ -179,7 +268,7 @@ bool advFileSystem::ListDirectoryPage(const char *absoluteDir,
     return false;
   }
 
-  DIR dir;
+  DIR dir = {};
   FRESULT res = f_opendir(&dir, normalizedDir.c_str());
   if (res != FR_OK) {
     Trace::Error("FILESYSTEM: Failed to open directory %s (err:%d)",
@@ -190,7 +279,7 @@ bool advFileSystem::ListDirectoryPage(const char *absoluteDir,
 
   bool success = true;
   for (;;) {
-    FILINFO fno;
+    FILINFO fno = {};
     res = f_readdir(&dir, &fno);
     if (res != FR_OK) {
       Trace::Error("FILESYSTEM: Failed to read directory %s (err:%d)",
@@ -241,11 +330,22 @@ bool advFileSystem::ListDirectoryPage(const char *absoluteDir,
     entries->push_back(entry);
   }
 
-  f_closedir(&dir);
+  const FRESULT closeResult = f_closedir(&dir);
+  if (closeResult != FR_OK) {
+    success = false;
+    SetLastListDirectoryStatus(DirectoryListStatus::Error);
+  }
   return success;
 }
 
 bool advFileSystem::DeleteFile(const char *path) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
+  LocalOperation operation(true);
+  if (!operation.active()) {
+    return false;
+  }
   FILINFO fil;
   FRESULT res;
   res = f_stat(path, &fil);
@@ -262,6 +362,13 @@ bool advFileSystem::DeleteFile(const char *path) {
 
 // directory has to be empty
 bool advFileSystem::DeleteDir(const char *path) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
+  LocalOperation operation(true);
+  if (!operation.active()) {
+    return false;
+  }
   FILINFO fil;
   FRESULT res;
   res = f_stat(path, &fil);
@@ -281,6 +388,10 @@ void advFileSystem::BeginBatch() {}
 void advFileSystem::EndBatch() {}
 
 bool advFileSystem::exists(const char *path) {
+  LocalOperation operation;
+  if (!operation.active()) {
+    return false;
+  }
   if (path != nullptr && std::strcmp(path, "/") == 0) {
     DIR dir;
     const FRESULT dirResult = f_opendir(&dir, path);
@@ -305,6 +416,13 @@ bool advFileSystem::exists(const char *path) {
  * \return true if the directory was successfully created, false otherwise.
  */
 bool advFileSystem::makeDir(const char *path, bool pFlag) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
+  LocalOperation operation(true);
+  if (!operation.active()) {
+    return false;
+  }
   if (!pFlag) {
     return f_mkdir(path) == FR_OK;
   }
@@ -338,28 +456,37 @@ bool advFileSystem::makeDir(const char *path, bool pFlag) {
 
 bool advFileSystem::CopyFile(const char *srcFilename,
                              const char *destFilename) {
-  FIL fsrc, fdst; // File objects
-  UINT br, bw;    // File read/write count
-  FRESULT res;
-  // Open source file on the drive 1
-  res = f_open(&fsrc, srcFilename, FA_READ);
-  if (res != FR_OK)
+  if (FileSystem::RecoveryWriteBlocked()) {
     return false;
+  }
+  LocalOperation operation(true);
+  if (!operation.active()) {
+    return false;
+  }
+  FIL fsrc = {};
+  FIL fdst = {};
+  UINT br = 0;
+  UINT bw = 0;
+  FRESULT res = f_open(&fsrc, srcFilename, FA_READ);
+  if (res != FR_OK) {
+    return false;
+  }
 
-  // Create destination file on the drive 0
   res = f_open(&fdst, destFilename, FA_WRITE | FA_CREATE_ALWAYS);
   if (res != FR_OK) {
-    f_close(&fsrc);
+    (void)f_close(&fsrc);
     return false;
   }
 
   bool copied = true;
   for (;;) {
+    br = 0;
     res = f_read(&fsrc, fileCopyBuffer, sizeof(fileCopyBuffer), &br);
     if (res != FR_OK || br == 0) {
       copied = res == FR_OK;
       break;
     }
+    bw = 0;
     res = f_write(&fdst, fileCopyBuffer, br, &bw);
     if (res != FR_OK || bw != br) {
       copied = false;
@@ -367,17 +494,28 @@ bool advFileSystem::CopyFile(const char *srcFilename,
     }
   }
 
-  f_close(&fsrc);
-  const FRESULT closeResult = f_close(&fdst);
-  return copied && closeResult == FR_OK;
+  const FRESULT sourceClose = f_close(&fsrc);
+  const FRESULT destinationSync = f_sync(&fdst);
+  const FRESULT destinationClose = f_close(&fdst);
+  return copied && sourceClose == FR_OK && destinationSync == FR_OK &&
+         destinationClose == FR_OK;
 }
 
 bool advFileSystem::MoveFile(const char *srcFilename,
                              const char *destFilename) {
-  return f_rename(srcFilename, destFilename) == FR_OK;
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
+  LocalOperation operation(true);
+  return operation.active() && f_rename(srcFilename, destFilename) == FR_OK;
 }
 
 bool advFileSystem::GetFreeSpaceBytes(const char *path, uint64_t &bytes) {
+  LocalOperation operation;
+  if (!operation.active()) {
+    bytes = 0;
+    return false;
+  }
   if (path == nullptr) {
     bytes = 0;
     return false;
@@ -401,6 +539,13 @@ bool advFileSystem::GetFreeSpaceBytes(const char *path, uint64_t &bytes) {
 }
 
 bool advFileSystem::RenameDir(const char *srcPath, const char *destPath) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
+  LocalOperation operation(true);
+  if (!operation.active()) {
+    return false;
+  }
   if (srcPath == nullptr || destPath == nullptr || exists(destPath)) {
     return false;
   }
@@ -411,35 +556,67 @@ bool advFileSystem::RenameDir(const char *srcPath, const char *destPath) {
   return f_rename(srcPath, destPath) == FR_OK;
 }
 
-PI_File::PI_File(FIL file) : file_(file), isOpen_(true) {}
+PI_File::PI_File(FIL file, bool writable)
+    : file_(file), isOpen_(true), writable_(writable), writeFailed_(false),
+      closeFailed_(false), finalizationFailed_(false), operationError_(FR_OK),
+      nextActive_(activeFiles) {
+  activeFiles = this;
+}
 
-PI_File::~PI_File() { Close(); }
+void PI_File::UnlinkActive() {
+  PI_File **link = &activeFiles;
+  while (*link != nullptr) {
+    if (*link == this) {
+      *link = nextActive_;
+      nextActive_ = nullptr;
+      return;
+    }
+    link = &(*link)->nextActive_;
+  }
+}
 
-/**
- * Read data from a file starting at the current position.
- *
- * \param[out] buf Pointer to the location that will receive the data.
- *
- * \param[in] size Maximum number of bytes to read.
- *
- * \return For success read() returns the number of bytes read.
- * A value less than \a count, including zero, will be returned
- * if end of file is reached.
- * If an error occurs, read() returns -1.  Possible errors include
- * read() called before a file has been opened, corrupt file system
- * or an I/O error occurred.
- */
+PI_File::~PI_File() {
+  if (isOpen_) {
+    (void)Close();
+  }
+  UnlinkActive();
+}
+
 int PI_File::Read(void *ptr, int size) {
-  UINT read;
-  FRESULT res = f_read(&file_, ptr, size, &read);
-  if (res != FR_OK) {
+  LocalOperation operation;
+  if (!operation.active()) {
+    operationError_ = FR_NOT_READY;
     return -1;
   }
-  return read;
+  if (!isOpen_ || size < 0 || (size > 0 && ptr == nullptr)) {
+    operationError_ = FR_INVALID_PARAMETER;
+    return -1;
+  }
+  if (size == 0) {
+    return 0;
+  }
+
+  UINT read = 0;
+  const FRESULT res = f_read(&file_, ptr, static_cast<UINT>(size), &read);
+  if (res != FR_OK) {
+    operationError_ = res;
+    return -1;
+  }
+  return static_cast<int>(read);
 }
 
 void PI_File::Seek(long offset, int whence) {
+  if (writable_ && FileSystem::RecoveryWriteBlocked()) {
+    operationError_ = FR_NOT_READY;
+    return;
+  }
+  LocalOperation operation(writable_);
+  if (!operation.active()) {
+    operationError_ = FR_NOT_READY;
+    return;
+  }
   if (!isOpen_) {
+    operationError_ = FR_INVALID_OBJECT;
     return;
   }
 
@@ -447,38 +624,78 @@ void PI_File::Seek(long offset, int whence) {
   if (!FileSystemMath::ResolveSignedSeek(f_tell(&file_), f_size(&file_),
                                          static_cast<int64_t>(offset), whence,
                                          target) ||
-      target > static_cast<uint64_t>(std::numeric_limits<FSIZE_t>::max())) {
+      target > static_cast<uint64_t>(std::numeric_limits<FSIZE_t>::max()) ||
+      (!writable_ && target > f_size(&file_))) {
+    operationError_ = FR_INVALID_PARAMETER;
     Trace::Error("FILESYSTEM: Invalid seek offset/whence: %d", whence);
     return;
   }
 
   const FRESULT res = f_lseek(&file_, static_cast<FSIZE_t>(target));
   if (res != FR_OK || f_tell(&file_) != target) {
+    operationError_ = res == FR_OK ? FR_DISK_ERR : res;
     Trace::Error("FILESYSTEM: f_lseek failed err:%d", static_cast<int>(res));
   }
 }
 
 int PI_File::GetC() {
+  LocalOperation operation;
+  if (!operation.active() || !isOpen_) {
+    operationError_ = isOpen_ ? FR_NOT_READY : FR_INVALID_OBJECT;
+    return EOF;
+  }
   BYTE c = 0;
   UINT bytesRead = 0;
-  FRESULT res = f_read(&file_, &c, 1, &bytesRead);
-  if ((res != FR_OK) || (bytesRead == 0)) {
+  const FRESULT res = f_read(&file_, &c, 1, &bytesRead);
+  if (res != FR_OK) {
+    operationError_ = res;
+    return EOF;
+  }
+  if (bytesRead == 0) {
     return EOF;
   }
   return static_cast<int>(c);
 }
 
 int PI_File::Write(const void *ptr, int size, int nmemb) {
-  UINT written;
-  FRESULT res = f_write(&file_, ptr, size * nmemb, &written);
-  if (res != FR_OK) {
-    Trace::Error("FILESYSTEM: f_write failed err:%d", static_cast<int>(res));
+  if (FileSystem::RecoveryWriteBlocked()) {
+    operationError_ = FR_NOT_READY;
     return -1;
   }
-  return written;
+  LocalOperation operation(true);
+  if (!operation.active()) {
+    operationError_ = FR_NOT_READY;
+    return -1;
+  }
+  uint32_t length = 0;
+  if (!isOpen_ || writeFailed_ ||
+      !FileSystemMath::CheckedWriteLength(size, nmemb, length) ||
+      (length > 0 && ptr == nullptr)) {
+    writeFailed_ = true;
+    operationError_ = FR_INVALID_PARAMETER;
+    return -1;
+  }
+  if (length == 0) {
+    return 0;
+  }
+
+  UINT written = 0;
+  const FRESULT res = f_write(&file_, ptr, static_cast<UINT>(length), &written);
+  if (res != FR_OK || written != length) {
+    writeFailed_ = true;
+    operationError_ = res == FR_OK ? FR_DISK_ERR : res;
+    Trace::Error("FILESYSTEM: f_write failed err:%d/short:%u",
+                 static_cast<int>(res), static_cast<unsigned>(written));
+    return res == FR_OK ? static_cast<int>(written) : -1;
+  }
+  return static_cast<int>(written);
 }
 
 long PI_File::Tell() {
+  LocalOperation operation;
+  if (!operation.active()) {
+    return -1;
+  }
   const uint64_t position = Tell64();
   if (position == UINT64_MAX ||
       position > static_cast<uint64_t>(std::numeric_limits<long>::max())) {
@@ -488,51 +705,137 @@ long PI_File::Tell() {
 }
 
 bool PI_File::Seek64(uint64_t offset, int whence) {
+  if (writable_ && FileSystem::RecoveryWriteBlocked()) {
+    operationError_ = FR_NOT_READY;
+    return false;
+  }
+  LocalOperation operation(writable_);
+  if (!operation.active()) {
+    operationError_ = FR_NOT_READY;
+    return false;
+  }
   if (!isOpen_) {
+    operationError_ = FR_INVALID_OBJECT;
     return false;
   }
 
   uint64_t target = 0;
   if (!FileSystemMath::ResolveUnsignedSeek(f_tell(&file_), f_size(&file_),
                                            offset, whence, target) ||
-      target > static_cast<uint64_t>(std::numeric_limits<FSIZE_t>::max())) {
+      target > static_cast<uint64_t>(std::numeric_limits<FSIZE_t>::max()) ||
+      (!writable_ && target > f_size(&file_))) {
+    operationError_ = FR_INVALID_PARAMETER;
     return false;
   }
 
   const FRESULT res = f_lseek(&file_, static_cast<FSIZE_t>(target));
-  return res == FR_OK && f_tell(&file_) == target;
+  if (res != FR_OK || f_tell(&file_) != target) {
+    operationError_ = res == FR_OK ? FR_DISK_ERR : res;
+    return false;
+  }
+  return true;
 }
 
 uint64_t PI_File::Tell64() {
+  LocalOperation operation;
+  if (!operation.active()) {
+    return UINT64_MAX;
+  }
   return isOpen_ ? static_cast<uint64_t>(f_tell(&file_)) : UINT64_MAX;
 }
 
-int PI_File::Error() { return f_error(&file_); }
+int PI_File::Error() {
+  if (operationError_ != FR_OK) {
+    return static_cast<int>(operationError_);
+  }
+  return isOpen_ ? static_cast<int>(f_error(&file_)) : FR_OK;
+}
 
 bool PI_File::Close() {
+  if (writable_ && FileSystem::RecoveryWriteBlocked()) {
+    operationError_ = FR_NOT_READY;
+    return false;
+  }
+  LocalOperation operation(writable_, true);
+  if (!operation.active()) {
+    operationError_ = FR_NOT_READY;
+    return false;
+  }
   if (!isOpen_) {
+    return !closeFailed_;
+  }
+
+  const FRESULT res = f_close(&file_);
+  if (res == FR_OK) {
+    isOpen_ = false;
+    AdvSdAccessLocalHandleClosed();
     return true;
   }
 
-  FRESULT res = f_close(&file_);
-  if (!res) {
-    isOpen_ = false;
-  } else {
-    Trace::Error("FILESYSTEM: f_close failed err:%d", static_cast<int>(res));
-  }
-  return res == FR_OK;
+  closeFailed_ = true;
+  operationError_ = res;
+  Trace::Error("FILESYSTEM: f_close failed err:%d", static_cast<int>(res));
+  return false;
 }
 
 bool PI_File::Sync() {
-  FRESULT res = f_sync(&file_);
-  if (res != FR_OK) {
-    Trace::Error("FILESYSTEM: f_sync failed err:%d", static_cast<int>(res));
+  if (writable_ && FileSystem::RecoveryWriteBlocked()) {
+    operationError_ = FR_NOT_READY;
+    return false;
   }
-  return res == FR_OK;
+  LocalOperation operation(writable_, true);
+  if (!operation.active()) {
+    operationError_ = FR_NOT_READY;
+    return false;
+  }
+  if (!isOpen_) {
+    operationError_ = FR_INVALID_OBJECT;
+    return false;
+  }
+
+  const FRESULT res = f_sync(&file_);
+  if (res != FR_OK) {
+    operationError_ = res;
+    Trace::Error("FILESYSTEM: f_sync failed err:%d", static_cast<int>(res));
+    return false;
+  }
+  return !writeFailed_;
+}
+
+bool PI_File::Finalize() {
+  if (writable_ && FileSystem::RecoveryWriteBlocked()) {
+    finalizationFailed_ = true;
+    return false;
+  }
+  LocalOperation operation(writable_, true);
+  if (!operation.active()) {
+    finalizationFailed_ = true;
+    return false;
+  }
+  if (!isOpen_) {
+    return !writeFailed_ && !closeFailed_ && !finalizationFailed_;
+  }
+
+  const bool synced = Sync();
+  const int error = Error();
+  const bool closed = Close();
+  if (writeFailed_ || !synced || error != 0 || !closed) {
+    finalizationFailed_ = true;
+  }
+  return !finalizationFailed_;
 }
 
 void PI_File::Dispose() {
-  Close();
+  if (isOpen_ && !closeFailed_ && !Close()) {
+    return;
+  }
+
+  // A failed close or finalization must not release a FatFs object that may
+  // still be registered. Keep its pool slot quarantined until recovery.
+  if (isOpen_ || closeFailed_) {
+    return;
+  }
+
   taskENTER_CRITICAL();
   filePool.destroy(this);
   taskEXIT_CRITICAL();

@@ -5,6 +5,7 @@
  */
 
 #include "System/FileSystem/FakeFileSystem.h"
+#include "System/FileSystem/FileSystemMath.h"
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -63,17 +64,39 @@ public:
   }
 
   int Write(const void *ptr, int size, int nmemb) override {
-    if (!isOpen_ || !canWrite_ || ptr == nullptr || size < 0 || nmemb < 0) {
+    if (FileSystem::RecoveryWriteBlocked()) {
       error_ = 1;
+      writeFailed_ = true;
       return -1;
     }
-    const size_t bytesToWrite =
-        static_cast<size_t>(size) * static_cast<size_t>(nmemb);
+    uint32_t length = 0;
+    if (!isOpen_ || !canWrite_ || writeFailed_ ||
+        !FileSystemMath::CheckedWriteLength(size, nmemb, length) ||
+        (length > 0 && ptr == nullptr)) {
+      error_ = 1;
+      writeFailed_ = true;
+      return -1;
+    }
+    if (length == 0) {
+      return 0;
+    }
+    if (fs_->shouldFail(FakeFileSystemOperationType::Write)) {
+      error_ = 1;
+      writeFailed_ = true;
+      return -1;
+    }
+    const bool shortWrite =
+        fs_->shouldFail(FakeFileSystemOperationType::ShortWrite);
+
     auto it = fs_->nodes_.find(path_);
-    if (it == fs_->nodes_.end() || it->second.isDirectory) {
+    if (it == fs_->nodes_.end() || it->second.isDirectory ||
+        length > std::numeric_limits<size_t>::max() - cursor_) {
       error_ = 1;
+      writeFailed_ = true;
       return -1;
     }
+    const size_t bytesToWrite = shortWrite ? static_cast<size_t>(length) / 2
+                                           : static_cast<size_t>(length);
     std::string &contents = it->second.contents;
     if (cursor_ > contents.size()) {
       contents.resize(cursor_, '\0');
@@ -83,10 +106,18 @@ public:
     }
     std::memcpy(contents.data() + cursor_, ptr, bytesToWrite);
     cursor_ += bytesToWrite;
+    if (shortWrite) {
+      error_ = 1;
+      writeFailed_ = true;
+    }
     return static_cast<int>(bytesToWrite);
   }
 
   void Seek(long offset, int whence) override {
+    if (canWrite_ && FileSystem::RecoveryWriteBlocked()) {
+      error_ = 1;
+      return;
+    }
     auto it = fs_->nodes_.find(path_);
     if (!isOpen_ || it == fs_->nodes_.end() || it->second.isDirectory) {
       error_ = 1;
@@ -128,16 +159,73 @@ public:
     cursor_ = target;
   }
 
-  long Tell() override { return static_cast<long>(cursor_); }
+  bool Seek64(uint64_t offset, int whence) override {
+    if (canWrite_ && FileSystem::RecoveryWriteBlocked()) {
+      error_ = 1;
+      return false;
+    }
+    auto it = fs_->nodes_.find(path_);
+    if (!isOpen_ || it == fs_->nodes_.end() || it->second.isDirectory) {
+      error_ = 1;
+      return false;
+    }
+    uint64_t target = 0;
+    if (!FileSystemMath::ResolveUnsignedSeek(
+            cursor_, it->second.contents.size(), offset, whence, target) ||
+        target > std::numeric_limits<size_t>::max() ||
+        (!canWrite_ && target > it->second.contents.size())) {
+      error_ = 1;
+      return false;
+    }
+    cursor_ = static_cast<size_t>(target);
+    return true;
+  }
+
+  long Tell() override {
+    return cursor_ > static_cast<size_t>(std::numeric_limits<long>::max())
+               ? -1L
+               : static_cast<long>(cursor_);
+  }
+
+  uint64_t Tell64() override { return static_cast<uint64_t>(cursor_); }
 
   int Error() override { return error_; }
 
-  bool Sync() override { return isOpen_; }
+  bool Sync() override {
+    if (canWrite_ && FileSystem::RecoveryWriteBlocked()) {
+      error_ = 1;
+      return false;
+    }
+    const bool syncFailed =
+        fs_->shouldFail(FakeFileSystemOperationType::Sync) ||
+        (canWrite_ &&
+         fs_->shouldFail(FakeFileSystemOperationType::WritableSync));
+    if (syncFailed) {
+      error_ = 1;
+      return false;
+    }
+    return isOpen_;
+  }
+
+  bool Finalize() override {
+    const bool synced = Sync();
+    const int error = Error();
+    const bool closed = Close();
+    return synced && !writeFailed_ && error == 0 && closed;
+  }
 
   void Dispose() override { delete this; }
 
 protected:
   bool Close() override {
+    if (canWrite_ && FileSystem::RecoveryWriteBlocked()) {
+      error_ = 1;
+      return false;
+    }
+    if (fs_->shouldFail(FakeFileSystemOperationType::Close)) {
+      error_ = 1;
+      return false;
+    }
     isOpen_ = false;
     return true;
   }
@@ -150,6 +238,7 @@ private:
   size_t cursor_;
   int error_;
   bool isOpen_;
+  bool writeFailed_ = false;
 };
 
 FakeFileSystem::FakeFileSystem()
@@ -159,6 +248,13 @@ FakeFileSystem::FakeFileSystem()
 }
 
 FileHandle FakeFileSystem::Open(const char *name, const char *mode) {
+  if (mode != nullptr &&
+      (mode[0] == 'w' || std::strchr(mode, '+') != nullptr) &&
+      FileSystem::RecoveryWriteBlocked()) {
+    logOperation(FakeFileSystemOperationType::Open, name ? name : "", "",
+                 mode ? mode : "", "", false);
+    return FileHandle();
+  }
   std::string resolvedPath;
   if (name != nullptr && allowLegacyCwdResolution_ &&
       !FileSystemPath::IsAbsolutePath(name)) {
@@ -172,14 +268,19 @@ FileHandle FakeFileSystem::Open(const char *name, const char *mode) {
   if (!shouldFail(FakeFileSystemOperationType::Open) && !resolvedPath.empty() &&
       mode != nullptr && mode[0] != '\0') {
     auto parent = std::string();
-    if ((mode[0] == 'r') && nodes_.contains(resolvedPath) &&
-        !nodes_.at(resolvedPath).isDirectory) {
+    if ((mode[0] == 'r') && std::strchr(mode, '+') == nullptr &&
+        nodes_.contains(resolvedPath) && !nodes_.at(resolvedPath).isDirectory) {
       handle = MakeFileHandle(new FakeFile(this, resolvedPath, true, false));
       success = true;
     } else if ((mode[0] == 'w') && parentDirectory(resolvedPath, parent) &&
                ensureDirectoryExists(parent)) {
       nodes_[resolvedPath] = Node{.isDirectory = false, .contents = ""};
       handle = MakeFileHandle(new FakeFile(this, resolvedPath, false, true));
+      success = true;
+    } else if (mode[0] == 'r' && std::strchr(mode, '+') != nullptr &&
+               nodes_.contains(resolvedPath) &&
+               !nodes_.at(resolvedPath).isDirectory) {
+      handle = MakeFileHandle(new FakeFile(this, resolvedPath, true, true));
       success = true;
     }
   }
@@ -289,6 +390,9 @@ bool FakeFileSystem::ListDirectoryPage(const char *absoluteDir,
 }
 
 bool FakeFileSystem::DeleteFile(const char *name) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
   std::string normalizedPath;
   const bool success = !shouldFail(FakeFileSystemOperationType::DeleteFile) &&
                        normalizeAbsolutePath(name, normalizedPath) &&
@@ -301,6 +405,9 @@ bool FakeFileSystem::DeleteFile(const char *name) {
 }
 
 bool FakeFileSystem::DeleteDir(const char *name) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
   std::string normalizedPath;
   bool success = !shouldFail(FakeFileSystemOperationType::DeleteDir) &&
                  normalizeAbsolutePath(name, normalizedPath) &&
@@ -334,6 +441,9 @@ bool FakeFileSystem::exists(const char *path) {
 }
 
 bool FakeFileSystem::makeDir(const char *path, bool pFlag) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
   std::string normalizedPath;
   const bool success = !shouldFail(FakeFileSystemOperationType::MakeDir) &&
                        normalizeAbsolutePath(path, normalizedPath) &&
@@ -345,6 +455,9 @@ bool FakeFileSystem::makeDir(const char *path, bool pFlag) {
 
 bool FakeFileSystem::CopyFile(const char *srcFilename,
                               const char *destFilename) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
   std::string normalizedSrc;
   std::string normalizedDst;
   const bool success = !shouldFail(FakeFileSystemOperationType::CopyFile) &&
@@ -359,6 +472,9 @@ bool FakeFileSystem::CopyFile(const char *srcFilename,
 
 bool FakeFileSystem::MoveFile(const char *srcFilename,
                               const char *destFilename) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
   std::string normalizedSrc;
   std::string normalizedDst;
   const bool success = !shouldFail(FakeFileSystemOperationType::MoveFile) &&
@@ -382,6 +498,9 @@ bool FakeFileSystem::GetFreeSpaceBytes(const char *path, uint64_t &bytes) {
 }
 
 bool FakeFileSystem::RenameDir(const char *srcPath, const char *destPath) {
+  if (FileSystem::RecoveryWriteBlocked()) {
+    return false;
+  }
   std::string normalizedSrc;
   std::string normalizedDst;
   if (!normalizeAbsolutePath(srcPath, normalizedSrc) ||

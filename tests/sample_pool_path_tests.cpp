@@ -480,3 +480,27 @@ TEST_CASE("SamplePool preserves stereo channels while resampling") {
   CHECK(header->numChannels == 2);
   CHECK(header->dataChunkSize > 0);
 }
+
+TEST_CASE("SamplePool validates audio before a reconciliation reload") {
+  FakeFileSystem fs;
+  FileSystemInstallGuard installGuard(&fs);
+  fs.AddDirectory("/projects/demo");
+  TestSamplePool pool;
+
+  // Projects are allowed to have no optional sample directories.
+  CHECK(pool.ValidateProjectSamples("demo"));
+
+  fs.AddDirectory("/projects/demo/samples");
+  writeTestWav(fs, "/projects/demo/samples/kick.wav", 44100);
+  fs.AddDirectory("/projects/demo/stream-samples");
+  writeTestWav(fs, "/projects/demo/stream-samples/lead.wav", 48000);
+  CHECK(pool.ValidateProjectSamples("demo"));
+
+  fs.AddFile("/projects/demo/samples/broken.wav", "not a wave file");
+  CHECK_FALSE(pool.ValidateProjectSamples("demo"));
+  CHECK(fs.DeleteFile("/projects/demo/samples/broken.wav"));
+
+  fs.AddFile("/projects/demo/stream-samples/broken.wav", "not a wave file");
+  CHECK_FALSE(pool.ValidateProjectSamples("demo"));
+  CHECK_FALSE(pool.ValidateProjectSamples("../escape"));
+}

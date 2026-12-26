@@ -158,6 +158,10 @@ uint16_t mscd_open            (uint8_t rhport, tusb_desc_interface_t const * itf
 bool     mscd_control_xfer_cb (uint8_t rhport, uint8_t stage, tusb_control_request_t const * p_request);
 bool     mscd_xfer_cb         (uint8_t rhport, uint8_t ep_addr, xfer_result_t event, uint32_t xferred_bytes);
 
+// True while a SCSI command, data/status phase, or asynchronous I/O remains
+// outstanding. MSC_STAGE_CMD means the driver is waiting for the next CBW.
+bool     tud_msc_is_busy      (void);
+
 #ifdef __cplusplus
  }
 #endif

@@ -2169,6 +2169,9 @@ public:
       If in print to memory mode, return a pointer to
       the XML file in memory.
   */
+  bool HadError() const {
+    return _writeFailed || (_fp != nullptr && _fp->Error() != 0);
+  }
   const char *CStr() const { return _buffer.Mem(); }
   /**
       If in print to memory mode, return the size
@@ -2219,6 +2222,7 @@ private:
   int _textDepth;
   bool _processEntities;
   bool _compactMode;
+  bool _writeFailed;
 
   enum { ENTITY_RANGE = 64, BUF_SIZE = 200 };
   bool _entityFlag[ENTITY_RANGE];

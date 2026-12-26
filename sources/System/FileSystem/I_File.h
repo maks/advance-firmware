@@ -40,6 +40,16 @@ public:
   }
   virtual int Error() = 0;
   virtual bool Sync() = 0;
+
+  // Finish a write without losing cleanup errors. Implementations with
+  // latched write failures override this to include those failures.
+  virtual bool Finalize() {
+    const bool synced = Sync();
+    const int error = Error();
+    const bool closed = Close();
+    return synced && error == 0 && closed;
+  }
+
   virtual void Dispose() = 0;
 
 protected:

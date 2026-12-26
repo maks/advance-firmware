@@ -14,6 +14,7 @@
 #include "main.h"
 #include "semphr.h"
 #include "task.h"
+#include <stdbool.h>
 #include <string.h>
 
 /* Private typedef -----------------------------------------------------------*/
@@ -34,6 +35,7 @@ static StaticSemaphore_t ioMutexStorage __attribute__((section(".RAM_D3")));
 static SemaphoreHandle_t completion;
 static SemaphoreHandle_t ioMutex;
 static volatile uint32_t transferStatus;
+static volatile bool transferFailurePending = false;
 static volatile DSTATUS Stat = STA_NOINIT;
 
 static BaseType_t SD_scheduler_running(void) {
@@ -74,6 +76,16 @@ static void SD_signal(uint32_t status) {
   }
 }
 
+static void SD_abort_transfer(void) {
+  HAL_SD_Abort(&sdmmc_handle);
+  HAL_NVIC_ClearPendingIRQ(SDMMC1_IRQn);
+  transferStatus = 0;
+  if (completion != NULL) {
+    xSemaphoreTake(completion, 0);
+  }
+  transferFailurePending = true;
+}
+
 static void SD_begin_transfer(void) {
   if (completion != NULL) {
     xSemaphoreTake(completion, 0);
@@ -99,8 +111,7 @@ static BaseType_t SD_wait_transfer(void) {
     streamingPerf.sdTimeouts = streamingPerf.sdTimeouts + 1;
   }
   // Stop IDMA and clear pending IRQs before a later caller reuses its buffer.
-  HAL_SD_Abort(&sdmmc_handle);
-  HAL_NVIC_ClearPendingIRQ(SDMMC1_IRQn);
+  SD_abort_transfer();
   streamingPerf.sdErrors = streamingPerf.sdErrors + 1;
   return pdFALSE;
 }
@@ -133,6 +144,7 @@ const Diskio_drvTypeDef SD_DMA_Driver = {
  */
 static int SD_check_status_with_timeout(uint32_t timeout) {
   if (!SD_is_card_present()) {
+    SD_abort_transfer();
     return -1;
   }
   uint32_t timer = HAL_GetTick();
@@ -146,6 +158,10 @@ static int SD_check_status_with_timeout(uint32_t timeout) {
     }
   }
 
+  // A timeout can leave IDMA or the card controller busy. Abort and clear
+  // pending IRQs now, rather than letting a later operation reuse them.
+  SD_abort_transfer();
+  streamingPerf.sdErrors = streamingPerf.sdErrors + 1;
   return -1;
 }
 
@@ -175,6 +191,9 @@ static DSTATUS SD_DMA_initialize(BYTE lun) {
   sdmmc_sd_init();
 #endif
   Stat = SD_check_status(lun);
+  // A successful initialization is the explicit recovery point for a
+  // previously interrupted transfer. Do not silently clear a write failure.
+  transferFailurePending = (Stat & STA_NOINIT) != 0;
   return Stat;
 }
 
@@ -183,7 +202,12 @@ static DSTATUS SD_DMA_initialize(BYTE lun) {
  * @param  lun : not used
  * @retval DSTATUS: return 0 if the sd card is ready and 1 otherwise status
  */
-static DSTATUS SD_DMA_status(BYTE lun) { return SD_check_status(lun); }
+static DSTATUS SD_DMA_status(BYTE lun) {
+  if (transferFailurePending) {
+    return STA_NOINIT;
+  }
+  return SD_check_status(lun);
+}
 
 /**
  * @brief  Read data from sd card into a buffer
@@ -196,6 +220,10 @@ static DSTATUS SD_DMA_status(BYTE lun) { return SD_check_status(lun); }
 static DRESULT SD_DMA_read(BYTE lun, BYTE *buff, LBA_t sector, UINT count) {
   (void)lun;
   if (count == 0 || !SD_lock()) {
+    return RES_ERROR;
+  }
+  if (transferFailurePending) {
+    SD_unlock();
     return RES_ERROR;
   }
   DRESULT result = RES_ERROR;
@@ -215,7 +243,7 @@ static DRESULT SD_DMA_read(BYTE lun, BYTE *buff, LBA_t sector, UINT count) {
     SD_begin_transfer();
     if (HAL_SD_ReadBlocks_DMA(&sdmmc_handle, target, sector, blocks) !=
         HAL_OK) {
-      HAL_SD_Abort(&sdmmc_handle);
+      SD_abort_transfer();
       streamingPerf.sdErrors = streamingPerf.sdErrors + 1;
       break;
     }
@@ -250,6 +278,10 @@ static DRESULT SD_DMA_write(BYTE lun, const BYTE *buff, LBA_t sector,
   if (count == 0 || !SD_lock()) {
     return RES_ERROR;
   }
+  if (transferFailurePending) {
+    SD_unlock();
+    return RES_ERROR;
+  }
   DRESULT result = RES_ERROR;
   while (count != 0) {
     if (SD_check_status_with_timeout(SD_TIMEOUT) < 0) {
@@ -268,7 +300,7 @@ static DRESULT SD_DMA_write(BYTE lun, const BYTE *buff, LBA_t sector,
     SD_begin_transfer();
     if (HAL_SD_WriteBlocks_DMA(&sdmmc_handle, (uint8_t *)source, sector,
                                blocks) != HAL_OK) {
-      HAL_SD_Abort(&sdmmc_handle);
+      SD_abort_transfer();
       streamingPerf.sdErrors = streamingPerf.sdErrors + 1;
       break;
     }
@@ -294,45 +326,96 @@ static DRESULT SD_DMA_write(BYTE lun, const BYTE *buff, LBA_t sector,
  * @retval DRESULT: return RES_OK otherwise
  */
 static DRESULT SD_DMA_ioctl(BYTE lun, BYTE cmd, void *buff) {
+  (void)lun;
   DRESULT res = RES_ERROR;
-  HAL_SD_CardInfoTypeDef CardInfo;
+  HAL_SD_CardInfoTypeDef CardInfo = {0};
 
-  if (Stat & STA_NOINIT)
+  if ((Stat & STA_NOINIT) != 0 && cmd != CTRL_SYNC)
     return RES_NOTRDY;
+  if (buff == NULL && cmd != CTRL_SYNC)
+    return RES_PARERR;
+
+  if (!SD_lock())
+    return RES_ERROR;
+  if (transferFailurePending && cmd != CTRL_SYNC) {
+    SD_unlock();
+    return RES_ERROR;
+  }
 
   switch (cmd) {
-  /* Make sure that no pending write process */
+  /* Make sure that no pending write process and the card is ready. */
   case CTRL_SYNC:
-    res = RES_OK;
+    if (!SD_is_card_present() || (Stat & STA_NOINIT) != 0) {
+      res = RES_NOTRDY;
+    } else if (transferFailurePending) {
+      // A prior interrupted write may have left the card or its cache in an
+      // unknown state. Require reinitialization before certifying a flush.
+      res = RES_ERROR;
+    } else if (SD_check_status_with_timeout(SD_TIMEOUT) == 0) {
+      res = RES_OK;
+    } else {
+      Stat = STA_NOINIT;
+      res = RES_ERROR;
+    }
     break;
 
   /* Get number of sectors on the disk (DWORD) */
   case GET_SECTOR_COUNT:
-    HAL_SD_GetCardInfo(&sdmmc_handle, &CardInfo);
-    *(DWORD *)buff = CardInfo.LogBlockNbr;
-    res = RES_OK;
+    if (HAL_SD_GetCardInfo(&sdmmc_handle, &CardInfo) == HAL_OK &&
+        CardInfo.LogBlockNbr != 0) {
+      *(DWORD *)buff = CardInfo.LogBlockNbr;
+      res = RES_OK;
+    }
     break;
 
   /* Get R/W sector size (WORD) */
   case GET_SECTOR_SIZE:
-    HAL_SD_GetCardInfo(&sdmmc_handle, &CardInfo);
-    *(WORD *)buff = CardInfo.LogBlockSize;
-    res = RES_OK;
+    if (HAL_SD_GetCardInfo(&sdmmc_handle, &CardInfo) == HAL_OK &&
+        CardInfo.LogBlockSize == BLOCKSIZE) {
+      *(WORD *)buff = CardInfo.LogBlockSize;
+      res = RES_OK;
+    }
     break;
 
   /* Get erase block size in unit of sector (DWORD) */
   case GET_BLOCK_SIZE:
-    HAL_SD_GetCardInfo(&sdmmc_handle, &CardInfo);
-    *(DWORD *)buff = CardInfo.LogBlockSize / BLOCKSIZE;
-    res = RES_OK;
+    if (HAL_SD_GetCardInfo(&sdmmc_handle, &CardInfo) == HAL_OK &&
+        CardInfo.LogBlockSize >= BLOCKSIZE) {
+      *(DWORD *)buff = CardInfo.LogBlockSize / BLOCKSIZE;
+      res = RES_OK;
+    }
     break;
 
   default:
     res = RES_PARERR;
   }
 
+  SD_unlock();
   return res;
 }
+
+/* Raw entry points used only after the MSC ownership gate has been acquired. */
+DRESULT SD_RawRead(BYTE *buff, LBA_t sector, UINT count) {
+  return SD_DMA_read(0, buff, sector, count);
+}
+
+DRESULT SD_RawWrite(const BYTE *buff, LBA_t sector, UINT count) {
+  return SD_DMA_write(0, buff, sector, count);
+}
+
+DRESULT SD_RawSync(void) { return SD_DMA_ioctl(0, CTRL_SYNC, NULL); }
+
+DRESULT SD_RawGeometry(DWORD *sectorCount, WORD *sectorSize) {
+  if (sectorCount == NULL || sectorSize == NULL)
+    return RES_PARERR;
+  if (SD_DMA_ioctl(0, GET_SECTOR_COUNT, sectorCount) != RES_OK)
+    return RES_ERROR;
+  if (SD_DMA_ioctl(0, GET_SECTOR_SIZE, sectorSize) != RES_OK)
+    return RES_ERROR;
+  return RES_OK;
+}
+
+DSTATUS SD_RawStatus(void) { return SD_DMA_status(0); }
 
 static uint8_t SD_is_card_present(void) {
   return (HAL_GPIO_ReadPin(SD_DET_GPIO_Port, SD_DET_Pin) == GPIO_PIN_RESET)

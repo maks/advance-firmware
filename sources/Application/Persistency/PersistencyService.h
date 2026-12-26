@@ -42,6 +42,8 @@ public:
   PersistencyResult Save(const char *projectName, const char *oldProjectName,
                          bool saveAs);
   PersistencyResult Load(const char *projectName);
+  bool ValidateProject(const char *projectName);
+  static bool HasRecoveryMetadata();
   PersistencyResult LoadCurrentProjectName(char *projectName);
   PersistencyResult SaveProjectState(const char *projectName);
   PersistencyResult CreateProject();

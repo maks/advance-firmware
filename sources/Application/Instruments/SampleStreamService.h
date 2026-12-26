@@ -11,6 +11,10 @@
 class SampleStreamService {
 public:
   static bool Start();
+  // Pause new reads, drain queued work, and close all cached stream handles.
+  static bool Flush();
+  // Re-enable reads after the ownership session has been reconciled.
+  static void Resume();
   static bool Read(const char *path, uint32_t offset, void *destination,
                    uint32_t bytes, std::atomic<uint8_t> &state,
                    std::atomic<uint16_t> &pending);
