@@ -75,6 +75,7 @@ bool Application::initProject(char *projectName) {
     return false;
   }
 
+  const bool forcedBlankUntitled = forceLoadUntitledProject;
   if (forceLoadUntitledProject) {
     Trace::Log("APPLICATION", "Force loading untitled project");
     FileSystem::GetInstance()->DeleteFile("/.current");
@@ -90,7 +91,7 @@ bool Application::initProject(char *projectName) {
       Trace::Error("failed to load CURRENT proj: %s", projectName);
       if (strcmp(projectName, UNNAMED_PROJECT_NAME) == 0) {
         // untitled project is missing so need to create a new one
-        if (PersistencyService::GetInstance()->CreateProject() !=
+        if (PersistencyService::GetInstance()->CreateProject(false) !=
             PERSIST_SAVED) {
           Trace::Log("APPLICATION", "FAILED to create new UNTITLED project !!");
           // TODO: show user some sort of error message and how to recover from
@@ -105,7 +106,8 @@ bool Application::initProject(char *projectName) {
     strcpy(projectName, UNNAMED_PROJECT_NAME); // default project name
     Trace::Log("APPLICATION", "create new project");
     // create  project
-    if (PersistencyService::GetInstance()->CreateProject() != PERSIST_SAVED) {
+    if (PersistencyService::GetInstance()->CreateProject(
+            !forcedBlankUntitled) != PERSIST_SAVED) {
       Trace::Log("APPLICATION", "FAILED to create new project !!");
       // TODO: show user some sort of error message and how to recover from
       // this?

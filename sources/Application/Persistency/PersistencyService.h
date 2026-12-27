@@ -32,6 +32,7 @@ enum PersistencyResult {
 };
 
 #define UNNAMED_PROJECT_NAME ".untitled"
+#define DEFAULT_PROJECT_NAME "default"
 #define PROJECT_DATA_FILE "ptsav.dat"
 #define AUTO_SAVE_FILENAME "autosave.dat"
 
@@ -46,7 +47,7 @@ public:
   static bool HasRecoveryMetadata();
   PersistencyResult LoadCurrentProjectName(char *projectName);
   PersistencyResult SaveProjectState(const char *projectName);
-  PersistencyResult CreateProject();
+  PersistencyResult CreateProject(bool useDefaultTemplate = true);
   bool Exists(const char *projectName);
   bool PurgeUnnamedProject();
   bool DeleteProject(const char *projectName);
@@ -62,7 +63,13 @@ public:
   InstrumentType DetectInstrumentType(const char *name);
 
 private:
+  bool CopyProjectSamples_(const char *sourceProjectName,
+                           const char *destProjectName,
+                           const char *statusTitle);
   bool CopyStreamSamples_(const char *oldProjectPath, const char *projectName);
+  bool FindDefaultTemplateProject_(
+      etl::string<MAX_PROJECT_NAME_LENGTH> &templateName);
+  bool CloneTemplateToUnnamed_(const char *templateName);
   PersistencyResult CreateProjectDirs_(const char *projectName);
   void CreatePath(etl::istring &path,
                   const etl::ivector<const char *> &segments);

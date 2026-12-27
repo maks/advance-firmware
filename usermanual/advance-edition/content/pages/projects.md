@@ -51,7 +51,7 @@ If no selection is active in the Song screen, the Project screen will display `[
 - **project:** Displays the current name of the project and allows you to edit it
 - **Load** Go to the project file browser to load a different project or reload the last explicitly saved version of the current project
 - **Save** Save the current project **NOTE:** *saving currently cannot be done during playback.*
-- **New** *REPLACE* the current project with a new, *Blank* project.  
+- **New** *REPLACE* the current project with a new, *Blank* project (or a copy of your `default` template project, if one exists).
 - **Random** *RENAME* the current project with a new, *Randomly generated* name.
 - **Import Sample** Access the sample import file browser with a single press of the <span class="minikeys">ENTER</span> key. When you're done in the Import Screen, you can press <span class="minikeys">NAV</span>+<span class="minikeys">LEFT</span> to return to the Project Screen.
 
@@ -59,3 +59,15 @@ The project name is **limited to 16 characters**.
 
 You edit to project name by moving onto the name field and then holding the <span class="minikeys">ENTER</span> key while using the <span class="minikeys">UP</span> and <span class="minikeys">DOWN</span> keys to change the selected character and <span class="minikeys">LEFT</span> and <span class="minikeys">RIGHT</span> keys to move the cursor to the left or right of the current character. When on the last character, you can add chararacter to the end of the project name by using the <span class="minikeys">RIGHT</span> key.
 To delete a character, place the cursor on the character and press <span class="minikeys">ENTER</span>+<span class="minikeys">EDIT</span>. 
+
+## Default Project Template
+
+You can customize the starting point used whenever you press **New** by saving a project named `default` (case-insensitive, so `DEFAULT` also works).
+
+- **Create or update the template:** Configure any project with your preferred tempo, scale, instruments, samples, mixer/effects settings, or MIDI mappings, rename it to `default`, and press **Save**.
+- **Use the template:** Pressing **New** copies the last explicitly saved `default` project (including its `samples` and `stream-samples`) into a fresh `.untitled` project. Any changes, sample imports, or saves you make while working on your new song do not modify `default`.
+- **Reset to factory blank:** Delete (or rename) the `default` project in the Project Browser. If `default` is currently loaded, switch to another project or press **New** first so it can be deleted.
+
+{% callout type=note %}
+Holding <span class="minikeys">EDIT</span> while powering on always boots into a clean, factory-blank `.untitled` project and bypasses `default`, so you can still recover if a template project has an issue.
+{% endcallout %}

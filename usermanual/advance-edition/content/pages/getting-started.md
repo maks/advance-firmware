@@ -19,7 +19,7 @@ template: page
 The Advance boots into the Song screen of your most recently opened project. 
 
 {% callout type=note %}
-If for some reason you don't want to load the last used project when turning on your Advance, press and keep _holding down_ <span class="minikeys">EDIT</span> while restarting to instead launch a new, untitled project instead.
+If for some reason you don't want to load the last used project when turning on your Advance, press and keep _holding down_ <span class="minikeys">EDIT</span> while restarting to instead launch a new, factory-blank untitled project (bypassing any `default` template).
 {% endcallout %}
 
 ## Navigation
