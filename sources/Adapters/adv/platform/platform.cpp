@@ -39,7 +39,13 @@ jumpToBootloader(uint32_t appStack, uint32_t appResetHandler) {
 
 void platform_reboot() { NVIC_SystemReset(); };
 
-void platform_bootloader() {
+extern "C" bool platform_has_bootloader() {
+  uint32_t appStack = *(volatile uint32_t *)BOOTLOADER_ADDR;
+  uint32_t appResetHandler = *(volatile uint32_t *)(BOOTLOADER_ADDR + 4);
+  return appStack != UINT32_MAX && appResetHandler != UINT32_MAX;
+}
+
+extern "C" void platform_bootloader() {
 
   // Disable external interrupts first since they can fire during this process
   __disable_irq();
@@ -79,8 +85,31 @@ void platform_bootloader() {
   HAL_DeInit();
   HAL_RCC_DeInit(); // Reset clock configuration
 
-  // Disable MPU
+  // HAL_RCC_DeInit() calls HAL_InitTick(), which restarts TIM8 and re-enables
+  // TIM8_UP_TIM13_IRQn. Stop TIM8 and clear/disable all NVIC interrupts again
+  // after HAL_RCC_DeInit() so no IRQ fires on cpsie i before the bootloader
+  // initializes its own timer handles.
+  TIM8->DIER = 0;
+  TIM8->CR1 &= ~TIM_CR1_CEN;
+  TIM8->SR = 0;
+
+  for (size_t index = 0; index < sizeof(NVIC->ICER) / sizeof(NVIC->ICER[0]);
+       ++index) {
+    NVIC->ICER[index] = UINT32_MAX;
+    NVIC->ICPR[index] = UINT32_MAX;
+  }
+  SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+
+  // Disable MPU and clear configured regions so the bootloader's MPU_Config()
+  // does not re-enable stale firmware regions.
   HAL_MPU_Disable();
+  const uint32_t mpuRegions =
+      (MPU->TYPE & MPU_TYPE_DREGION_Msk) >> MPU_TYPE_DREGION_Pos;
+  for (uint32_t region = 0; region < mpuRegions; ++region) {
+    MPU->RNR = region;
+    MPU->RBAR = 0U;
+    MPU->RASR = 0U;
+  }
 
   // Memory barrier
   __DSB();

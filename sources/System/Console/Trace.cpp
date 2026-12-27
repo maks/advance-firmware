@@ -56,8 +56,11 @@ uint64_t getMonotonicTimestampUs() {
 Trace::Trace() {}
 
 void Trace::trace_uart_putc(int c, void *context) {
+  (void)context;
   System *sys = System::GetInstance();
-  sys->SystemPutChar(c);
+  if (sys) {
+    sys->SystemPutChar(c);
+  }
 }
 
 //------------------------------------------------------------------------------

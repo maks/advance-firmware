@@ -17,6 +17,7 @@ option(ENABLE_PROFILING "Enable profiling" OFF)
 option(WASM "Build for WebAssembly (browser)" OFF)
 option(ENABLE_SD_SAMPLER_TEST_SELECTION "Show SD Sampler in Advance qualification builds" OFF)
 option(DIY_ACTIVE_LOW_KEYPAD "Use active-low keypad inputs on DIY Advance kits" OFF)
+option(DIY_SDMMC_PULLUPS "Enable internal pull-ups on SDMMC CMD/DATA pins for DIY Advance kits" OFF)
 
 if(WASM)
   project(picoTrackerWasm LANGUAGES C CXX)
@@ -49,6 +50,9 @@ if(ENABLE_SD_SAMPLER_TEST_SELECTION)
 endif()
 if(DIY_ACTIVE_LOW_KEYPAD)
   add_compile_definitions(DIY_ACTIVE_LOW_KEYPAD)
+endif()
+if(DIY_SDMMC_PULLUPS)
+  add_compile_definitions(DIY_SDMMC_PULLUPS)
 endif()
   
 # Enable basic control REPL over serial port on non-Release ADV builds.
