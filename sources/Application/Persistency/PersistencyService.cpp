@@ -59,6 +59,58 @@ bool ValidProjectName(const char *projectName) {
   return FileSystemPath::IsValidLeafName(projectName, MAX_PROJECT_NAME_LENGTH);
 }
 
+bool EqualsIgnoreCase(const char *lhs, const char *rhs) {
+  if (lhs == nullptr || rhs == nullptr) {
+    return false;
+  }
+  while (*lhs != '\0' && *rhs != '\0') {
+    unsigned char a = static_cast<unsigned char>(*lhs++);
+    unsigned char b = static_cast<unsigned char>(*rhs++);
+    if (a >= 'A' && a <= 'Z') {
+      a = static_cast<unsigned char>(a - 'A' + 'a');
+    }
+    if (b >= 'A' && b <= 'Z') {
+      b = static_cast<unsigned char>(b - 'A' + 'a');
+    }
+    if (a != b) {
+      return false;
+    }
+  }
+  return *lhs == '\0' && *rhs == '\0';
+}
+
+bool ValidateProjectDataFile(const char *projectFilePath) {
+  PersistencyDocument doc;
+  if (!doc.Load(projectFilePath) || !doc.FirstChild() ||
+      std::strcmp(doc.ElemName(), "PICOTRACKER") != 0 || doc.HadError()) {
+    return false;
+  }
+  return true;
+}
+
+bool ResolveExplicitProjectDataPath(const char *projectName,
+                                    FileSystemPath::PathString &outPath) {
+  if (!ValidProjectName(projectName)) {
+    return false;
+  }
+
+  FileSystemPath::PathString projectDir;
+  auto fs = FileSystem::GetInstance();
+  if (fs == nullptr ||
+      !FileSystemPath::JoinPath(PROJECTS_DIR, projectName, projectDir) ||
+      !FileSystemPath::JoinPath(projectDir.c_str(), PROJECT_DATA_FILE,
+                                outPath)) {
+    return false;
+  }
+
+  if (CheckedFile::HasReplacementSidecars(fs, outPath.c_str()) ||
+      !fs->exists(outPath.c_str())) {
+    return false;
+  }
+
+  return true;
+}
+
 #undef PERSISTENCY_FILE_ENTRIES_ATTRIBUTES
 
 bool resolveInstrumentPath(const char *name,
@@ -92,8 +144,23 @@ PersistencyService::PersistencyService()
     : Service(FourCC::ServicePersistency),
       fileEntries_(GetPersistencyFileEntries()) {}
 
-PersistencyResult PersistencyService::CreateProject() {
+PersistencyResult PersistencyService::CreateProject(bool useDefaultTemplate) {
   Trace::Log("APPLICATION", "create new project");
+
+  if (useDefaultTemplate) {
+    etl::string<MAX_PROJECT_NAME_LENGTH> templateName;
+    if (FindDefaultTemplateProject_(templateName)) {
+      if (CloneTemplateToUnnamed_(templateName.c_str())) {
+        Trace::Log("PERSISTENCYSERVICE",
+                   "Created unnamed project from template '%s'",
+                   templateName.c_str());
+        return PERSIST_SAVED;
+      }
+      Trace::Error("PERSISTENCYSERVICE: Failed to clone template '%s', "
+                   "falling back to blank project",
+                   templateName.c_str());
+    }
+  }
 
   if (Exists(UNNAMED_PROJECT_NAME) && !PurgeUnnamedProject()) {
     Trace::Error("PERSISTENCYSERVICE: Could not clear unnamed project");
@@ -273,74 +340,151 @@ bool PersistencyService::CopyStreamSamples_(const char *oldProjectPath,
   return true;
 }
 
+bool PersistencyService::CopyProjectSamples_(const char *sourceProjectName,
+                                             const char *destProjectName,
+                                             const char *statusTitle) {
+  auto fs = FileSystem::GetInstance();
+  FileSystemPath::PathString sourceProjectPath;
+  FileSystemPath::PathString sourceSamplesPath;
+
+  if (!FileSystemPath::JoinPath(PROJECTS_DIR, sourceProjectName,
+                                sourceProjectPath) ||
+      !FileSystemPath::JoinPath(sourceProjectPath.c_str(), PROJECT_SAMPLES_DIR,
+                                sourceSamplesPath)) {
+    Trace::Error("PERSISTENCYSERVICE: Could not resolve samples path for %s",
+                 sourceProjectName);
+    return false;
+  }
+
+  Trace::Debug("get list of samples to copy from project: %s",
+               sourceSamplesPath.c_str());
+
+  if (fs->exists(sourceSamplesPath.c_str())) {
+    fileEntries_.clear();
+    if (!fs->ListDirectory(sourceSamplesPath.c_str(), &fileEntries_, ".wav",
+                           false)) {
+      Trace::Error("PERSISTENCYSERVICE: Could not list samples dir: %s",
+                   sourceSamplesPath.c_str());
+      return false;
+    }
+
+    uint32_t sampleCount = 0;
+    for (const auto &entry : fileEntries_) {
+      if (entry.type == PFT_FILE) {
+        sampleCount++;
+      }
+    }
+
+    uint32_t sampleIndex = 0;
+    for (const auto &entry : fileEntries_) {
+      if (entry.type != PFT_FILE) {
+        continue;
+      }
+      sampleIndex++;
+
+      etl::vector<const char *, 4> filePathSegments = {
+          PROJECTS_DIR, sourceProjectName, PROJECT_SAMPLES_DIR,
+          entry.name.c_str()};
+      CreatePath(pathBufferA, filePathSegments);
+
+      filePathSegments = {PROJECTS_DIR, destProjectName, PROJECT_SAMPLES_DIR,
+                          entry.name.c_str()};
+      CreatePath(pathBufferB, filePathSegments);
+
+      progressBar_t progressBar;
+      fillProgressBar(sampleIndex, sampleCount, &progressBar);
+      Status::SetMultiLine("%s\nCopying sample\n%.19s\n%s", statusTitle,
+                           entry.name.c_str(), progressBar);
+
+      if (!fs->CopyFile(pathBufferA.c_str(), pathBufferB.c_str())) {
+        Trace::Error("PERSISTENCYSERVICE: Could not copy %s to %s",
+                     pathBufferA.c_str(), pathBufferB.c_str());
+        return false;
+      }
+    }
+  }
+
+  return CopyStreamSamples_(sourceProjectPath.c_str(), destProjectName);
+}
+
+bool PersistencyService::FindDefaultTemplateProject_(
+    etl::string<MAX_PROJECT_NAME_LENGTH> &templateName) {
+  FileSystemPath::PathString explicitPath;
+  if (ResolveExplicitProjectDataPath(DEFAULT_PROJECT_NAME, explicitPath) &&
+      ValidateProjectDataFile(explicitPath.c_str())) {
+    templateName = DEFAULT_PROJECT_NAME;
+    return true;
+  }
+
+  auto fs = FileSystem::GetInstance();
+  if (fs == nullptr || !fs->exists(PROJECTS_DIR)) {
+    return false;
+  }
+
+  fileEntries_.clear();
+  fs->ListDirectory(PROJECTS_DIR, &fileEntries_, "", true);
+
+  for (const auto &entry : fileEntries_) {
+    if (entry.type != PFT_DIR || entry.name.size() > MAX_PROJECT_NAME_LENGTH ||
+        !EqualsIgnoreCase(entry.name.c_str(), DEFAULT_PROJECT_NAME)) {
+      continue;
+    }
+    if (ResolveExplicitProjectDataPath(entry.name.c_str(), explicitPath) &&
+        ValidateProjectDataFile(explicitPath.c_str())) {
+      templateName = entry.name.c_str();
+      return true;
+    }
+  }
+
+  return false;
+}
+
+bool PersistencyService::CloneTemplateToUnnamed_(const char *templateName) {
+  auto fs = FileSystem::GetInstance();
+  FileSystemPath::PathString sourceDataPath;
+  FileSystemPath::PathString destProjectPath;
+  FileSystemPath::PathString destDataPath;
+
+  if (fs == nullptr ||
+      !ResolveExplicitProjectDataPath(templateName, sourceDataPath) ||
+      !FileSystemPath::JoinPath(PROJECTS_DIR, UNNAMED_PROJECT_NAME,
+                                destProjectPath) ||
+      !FileSystemPath::JoinPath(destProjectPath.c_str(), PROJECT_DATA_FILE,
+                                destDataPath)) {
+    return false;
+  }
+
+  if (Exists(UNNAMED_PROJECT_NAME) && !PurgeUnnamedProject()) {
+    Trace::Error("PERSISTENCYSERVICE: Could not clear unnamed project");
+    return false;
+  }
+
+  if (CreateProjectDirs_(UNNAMED_PROJECT_NAME) != PERSIST_SAVED) {
+    Trace::Error("PERSISTENCYSERVICE: Could not create unnamed project");
+    return false;
+  }
+
+  if (!CopyProjectSamples_(templateName, UNNAMED_PROJECT_NAME,
+                           "Creating project")) {
+    return false;
+  }
+
+  Status::SetMultiLine("Creating project\nCopying data");
+  if (!fs->CopyFile(sourceDataPath.c_str(), destDataPath.c_str())) {
+    Trace::Error("PERSISTENCYSERVICE: Could not copy %s to %s",
+                 sourceDataPath.c_str(), destDataPath.c_str());
+    return false;
+  }
+
+  return true;
+}
+
 PersistencyResult PersistencyService::Save(const char *projectName,
                                            const char *oldProjectName,
                                            bool saveAs) {
-  auto fs = FileSystem::GetInstance();
-
   if (saveAs && !Exists(projectName)) {
-    FileSystemPath::PathString oldProjectPath;
-    FileSystemPath::PathString oldSamplesPath;
-    CreateProjectDirs_(projectName);
-
-    if (!FileSystemPath::JoinPath(PROJECTS_DIR, oldProjectName,
-                                  oldProjectPath) ||
-        !FileSystemPath::JoinPath(oldProjectPath.c_str(), PROJECT_SAMPLES_DIR,
-                                  oldSamplesPath)) {
-      Trace::Error("PERSISTENCYSERVICE: Could not resolve samples path for %s",
-                   oldProjectName);
-      return PERSIST_ERROR;
-    }
-
-    Trace::Debug("get list of samples to copy from old project: %s",
-                 oldSamplesPath.c_str());
-
-    if (fs->exists(oldSamplesPath.c_str())) {
-      fileEntries_.clear();
-      if (!fs->ListDirectory(oldSamplesPath.c_str(), &fileEntries_, ".wav",
-                             false)) {
-        Trace::Error("PERSISTENCYSERVICE: Could not list samples dir: %s",
-                     oldSamplesPath.c_str());
-        return PERSIST_ERROR;
-      }
-
-      uint32_t sampleCount = 0;
-      for (const auto &entry : fileEntries_) {
-        if (entry.type == PFT_FILE) {
-          sampleCount++;
-        }
-      }
-
-      uint32_t sampleIndex = 0;
-      for (const auto &entry : fileEntries_) {
-        if (entry.type != PFT_FILE) {
-          continue;
-        }
-        sampleIndex++;
-
-        etl::vector<const char *, 4> filePathSegments = {
-            PROJECTS_DIR, oldProjectName, PROJECT_SAMPLES_DIR,
-            entry.name.c_str()};
-        CreatePath(pathBufferA, filePathSegments);
-
-        filePathSegments = {PROJECTS_DIR, projectName, PROJECT_SAMPLES_DIR,
-                            entry.name.c_str()};
-        CreatePath(pathBufferB, filePathSegments);
-
-        progressBar_t progressBar;
-        fillProgressBar(sampleIndex, sampleCount, &progressBar);
-        Status::SetMultiLine("Saving project\nCopying sample\n%.19s\n%s",
-                             entry.name.c_str(), progressBar);
-
-        if (!fs->CopyFile(pathBufferA.c_str(), pathBufferB.c_str())) {
-          Trace::Error("PERSISTENCYSERVICE: Could not copy %s to %s",
-                       pathBufferA.c_str(), pathBufferB.c_str());
-          return PERSIST_ERROR;
-        }
-      }
-    }
-
-    if (!CopyStreamSamples_(oldProjectPath.c_str(), projectName)) {
+    if (CreateProjectDirs_(projectName) != PERSIST_SAVED ||
+        !CopyProjectSamples_(oldProjectName, projectName, "Saving project")) {
       return PERSIST_ERROR;
     }
   }
@@ -490,12 +634,7 @@ bool PersistencyService::ValidateProject(const char *projectName) {
     return false;
   }
 
-  PersistencyDocument doc;
-  if (!doc.Load(projectFilePath.c_str()) || !doc.FirstChild() ||
-      std::strcmp(doc.ElemName(), "PICOTRACKER") != 0 || doc.HadError()) {
-    return false;
-  }
-  return true;
+  return ValidateProjectDataFile(projectFilePath.c_str());
 }
 
 bool PersistencyService::HasRecoveryMetadata() {

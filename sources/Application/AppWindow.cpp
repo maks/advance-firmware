@@ -1127,12 +1127,14 @@ AppWindow::LoadProjectResult AppWindow::LoadProject(const char *projectName) {
   Project *project = &project_;
 
   if (createProjectOnLoad_) {
-    PersistencyResult created = persist->CreateProject();
+    const bool useDefaultTemplate = useDefaultTemplateOnCreate_;
+    createProjectOnLoad_ = false;
+    useDefaultTemplateOnCreate_ = false;
+    PersistencyResult created = persist->CreateProject(useDefaultTemplate);
     if (created != PERSIST_SAVED) {
       Trace::Error("Failed to create new project '%s'", projectName);
       return LoadProjectResult::LOAD_FAILED;
     }
-    createProjectOnLoad_ = false;
   }
 
 #if defined(ADV)
@@ -1474,6 +1476,7 @@ void AppWindow::AnimationUpdate() {
     loadProject_ = false;
     if (loadResult == LoadProjectResult::LOAD_FAILED) {
       createProjectOnLoad_ = loadingUnnamedProject;
+      useDefaultTemplateOnCreate_ = false;
       Status::SetMultiLine(
           "Invalid Project:\n%s\n  \nPress any key\nto continue...",
           projectNameToLoad.c_str());
@@ -1763,6 +1766,7 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
       npf_snprintf(projectName_, sizeof(projectName_), "%s", name);
       originalProjectName_ = name;
       createProjectOnLoad_ = false;
+      useDefaultTemplateOnCreate_ = false;
       loadProject_ = true;
     }
     break;
@@ -1779,6 +1783,7 @@ void AppWindow::Update(Observable &o, I_ObservableData *d) {
                  UNNAMED_PROJECT_NAME);
     originalProjectName_ = UNNAMED_PROJECT_NAME;
     createProjectOnLoad_ = true;
+    useDefaultTemplateOnCreate_ = true;
     loadProject_ = true;
     break;
   }

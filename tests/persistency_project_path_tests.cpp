@@ -202,3 +202,158 @@ TEST_CASE("Project persistence rejects unsafe and overlong names") {
   CHECK(persistency->SaveProjectState("demo") == PERSIST_SAVED);
   CHECK(env.fs.exists("/.current"));
 }
+
+namespace {
+std::string readWholeFile(FakeFileSystem &fs, const char *path) {
+  auto file = fs.Open(path, "r");
+  if (!file) {
+    return {};
+  }
+  char buffer[512];
+  const int bytesRead = file->Read(buffer, sizeof(buffer));
+  if (bytesRead <= 0) {
+    return {};
+  }
+  return std::string(buffer, static_cast<size_t>(bytesRead));
+}
+} // namespace
+
+TEST_CASE("PersistencyService CreateProject clones default project template") {
+  BoundaryTestEnvironment env;
+  PersistencyService *persistency = PersistencyService::GetInstance();
+  constexpr const char *kTemplateXml =
+      "<PICOTRACKER><PROJECT><PARAMETER NAME=\"tempo\" VALUE=\"140\"/>"
+      "</PROJECT></PICOTRACKER>";
+
+  env.fs.AddDirectory("/projects");
+  env.fs.AddDirectory("/projects/default");
+  env.fs.AddDirectory("/projects/default/samples");
+  env.fs.AddDirectory("/projects/default/stream-samples");
+  env.fs.AddFile("/projects/default/ptsav.dat", kTemplateXml);
+  env.fs.AddFile("/projects/default/" AUTO_SAVE_FILENAME,
+                 "<PICOTRACKER><AUTOSAVE/></PICOTRACKER>");
+  env.fs.AddFile("/projects/default/samples/kick.wav", "kick-data");
+  env.fs.AddFile("/projects/default/samples/notes.txt", "ignored");
+  env.fs.AddFile("/projects/default/stream-samples/pad.wav", "pad-data");
+
+  env.fs.AddDirectory("/projects/.untitled");
+  env.fs.AddDirectory("/projects/.untitled/samples");
+  env.fs.AddFile("/projects/.untitled/ptsav.dat", "<PICOTRACKER/>");
+  env.fs.AddFile("/projects/.untitled/" AUTO_SAVE_FILENAME, "<PICOTRACKER/>");
+  env.fs.AddFile("/projects/.untitled/samples/stale.wav", "stale");
+
+  env.fs.ClearOperationLog();
+  const PersistencyResult result = persistency->CreateProject();
+
+  REQUIRE(result == PERSIST_SAVED);
+  CHECK(readWholeFile(env.fs, "/projects/.untitled/ptsav.dat") == kTemplateXml);
+  CHECK(readWholeFile(env.fs, "/projects/.untitled/samples/kick.wav") ==
+        "kick-data");
+  CHECK(readWholeFile(env.fs, "/projects/.untitled/stream-samples/pad.wav") ==
+        "pad-data");
+  CHECK_FALSE(env.fs.exists("/projects/.untitled/samples/notes.txt"));
+  CHECK_FALSE(env.fs.exists("/projects/.untitled/samples/stale.wav"));
+  CHECK_FALSE(env.fs.exists("/projects/.untitled/" AUTO_SAVE_FILENAME));
+  CHECK(operationLogHasNoChdir(env.fs));
+}
+
+TEST_CASE("PersistencyService CreateProject matches default template "
+          "case-insensitively") {
+  BoundaryTestEnvironment env;
+  PersistencyService *persistency = PersistencyService::GetInstance();
+  constexpr const char *kTemplateXml =
+      "<PICOTRACKER><PROJECT><PARAMETER NAME=\"tempo\" VALUE=\"132\"/>"
+      "</PROJECT></PICOTRACKER>";
+
+  env.fs.AddDirectory("/projects");
+  env.fs.AddDirectory("/projects/DEFAULT");
+  env.fs.AddFile("/projects/DEFAULT/ptsav.dat", kTemplateXml);
+
+  const PersistencyResult result = persistency->CreateProject();
+
+  REQUIRE(result == PERSIST_SAVED);
+  CHECK(readWholeFile(env.fs, "/projects/.untitled/ptsav.dat") == kTemplateXml);
+  CHECK(env.fs.exists("/projects/.untitled/samples"));
+}
+
+TEST_CASE("PersistencyService CreateProject(false) bypasses default template") {
+  BoundaryTestEnvironment env;
+  PersistencyService *persistency = PersistencyService::GetInstance();
+  constexpr const char *kTemplateXml =
+      "<PICOTRACKER><PROJECT><PARAMETER NAME=\"tempo\" VALUE=\"140\"/>"
+      "</PROJECT></PICOTRACKER>";
+
+  env.fs.AddDirectory("/projects");
+  env.fs.AddDirectory("/projects/default");
+  env.fs.AddDirectory("/projects/default/samples");
+  env.fs.AddFile("/projects/default/ptsav.dat", kTemplateXml);
+  env.fs.AddFile("/projects/default/samples/kick.wav", "kick-data");
+
+  const PersistencyResult result = persistency->CreateProject(false);
+
+  REQUIRE(result == PERSIST_SAVED);
+  CHECK(persistency->Load(UNNAMED_PROJECT_NAME) == PERSIST_LOADED);
+  CHECK(readWholeFile(env.fs, "/projects/.untitled/ptsav.dat") != kTemplateXml);
+  CHECK_FALSE(env.fs.exists("/projects/.untitled/samples/kick.wav"));
+}
+
+TEST_CASE("PersistencyService CreateProject falls back to blank when default "
+          "template is invalid or cannot be copied") {
+  constexpr const char *kTemplateXml =
+      "<PICOTRACKER><PROJECT><PARAMETER NAME=\"tempo\" VALUE=\"140\"/>"
+      "</PROJECT></PICOTRACKER>";
+
+  SUBCASE("invalid XML in default ptsav.dat") {
+    BoundaryTestEnvironment env;
+    PersistencyService *persistency = PersistencyService::GetInstance();
+    env.fs.AddDirectory("/projects");
+    env.fs.AddDirectory("/projects/default");
+    env.fs.AddDirectory("/projects/default/samples");
+    env.fs.AddFile("/projects/default/ptsav.dat", "corrupt data");
+    env.fs.AddFile("/projects/default/samples/kick.wav", "kick-data");
+
+    const PersistencyResult result = persistency->CreateProject();
+
+    REQUIRE(result == PERSIST_SAVED);
+    CHECK(persistency->Load(UNNAMED_PROJECT_NAME) == PERSIST_LOADED);
+    CHECK_FALSE(env.fs.exists("/projects/.untitled/samples/kick.wav"));
+  }
+
+  SUBCASE("replacement sidecar present on default ptsav.dat") {
+    BoundaryTestEnvironment env;
+    PersistencyService *persistency = PersistencyService::GetInstance();
+    env.fs.AddDirectory("/projects");
+    env.fs.AddDirectory("/projects/default");
+    env.fs.AddDirectory("/projects/default/samples");
+    env.fs.AddFile("/projects/default/ptsav.dat", kTemplateXml);
+    env.fs.AddFile("/projects/default/ptsav.dat.tmp__", "partial");
+    env.fs.AddFile("/projects/default/samples/kick.wav", "kick-data");
+
+    const PersistencyResult result = persistency->CreateProject();
+
+    REQUIRE(result == PERSIST_SAVED);
+    CHECK(persistency->Load(UNNAMED_PROJECT_NAME) == PERSIST_LOADED);
+    CHECK(readWholeFile(env.fs, "/projects/.untitled/ptsav.dat") !=
+          kTemplateXml);
+    CHECK_FALSE(env.fs.exists("/projects/.untitled/samples/kick.wav"));
+  }
+
+  SUBCASE("sample copy failure mid-clone") {
+    BoundaryTestEnvironment env;
+    PersistencyService *persistency = PersistencyService::GetInstance();
+    env.fs.AddDirectory("/projects");
+    env.fs.AddDirectory("/projects/default");
+    env.fs.AddDirectory("/projects/default/samples");
+    env.fs.AddFile("/projects/default/ptsav.dat", kTemplateXml);
+    env.fs.AddFile("/projects/default/samples/kick.wav", "kick-data");
+    env.fs.FailNext(FakeFileSystemOperationType::CopyFile);
+
+    const PersistencyResult result = persistency->CreateProject();
+
+    REQUIRE(result == PERSIST_SAVED);
+    CHECK(persistency->Load(UNNAMED_PROJECT_NAME) == PERSIST_LOADED);
+    CHECK(readWholeFile(env.fs, "/projects/.untitled/ptsav.dat") !=
+          kTemplateXml);
+    CHECK_FALSE(env.fs.exists("/projects/.untitled/samples/kick.wav"));
+  }
+}
