@@ -22,7 +22,8 @@
 
 namespace {
 
-constexpr int MixerStripX = 5;
+constexpr int MixerStripShift = -1;
+constexpr int MixerStripX = 5 + MixerStripShift;
 constexpr int MixerStripStride = 3;
 // VU meters grow upwards from a baseline at (anchorY + height - 1). The strip
 // labels sit one row below the baseline and the VOL field one row below that.
@@ -31,9 +32,10 @@ constexpr int MixerStripStride = 3;
 constexpr int MixerVuMeterHeight = 7;
 constexpr int MixerStripLabelY = 7;
 constexpr int MixerFieldBaseY = 8;
-constexpr int MixerRowLabelX = 1;
+constexpr int MixerRowLabelX = 0;
 constexpr int MixerMasterStripIndex = SONG_CHANNEL_COUNT;
-constexpr int MixerMasterVuXOffset = MixerMasterStripIndex * MixerStripStride;
+constexpr int MixerMasterVuXOffset =
+    MixerMasterStripIndex * MixerStripStride + MixerStripShift;
 constexpr int MixerVolumeRow = 0;
 constexpr int MixerFirstEffectRow = 1;
 // The live line input sits below the sends and only ever occupies the channel

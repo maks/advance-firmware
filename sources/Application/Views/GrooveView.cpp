@@ -204,6 +204,7 @@ void GrooveView::DrawView() {
 
   drawMap();
   drawNotes();
+  drawMasterVuMeter(Player::GetInstance(), GUITextProperties{}, true);
 };
 
 void GrooveView::OnPlayerUpdate(PlayerEventType, unsigned int tick) {
@@ -236,6 +237,7 @@ void GrooveView::OnPlayerUpdate(PlayerEventType, unsigned int tick) {
   };
 
   drawNotes();
+  drawMasterVuMeter(Player::GetInstance(), GUITextProperties{});
 };
 
 void GrooveView::OnFocus(){};

@@ -22,8 +22,8 @@
 
 namespace {
 
-constexpr int32_t DelayColumnX = 0;
-constexpr int32_t ReverbColumnX = 14;
+constexpr int32_t DelayColumnX = 1;
+constexpr int32_t ReverbColumnX = 15;
 constexpr int32_t EffectHeaderY = 0;
 constexpr int32_t ParameterBaseY = 1;
 
