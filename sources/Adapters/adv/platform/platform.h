@@ -21,7 +21,8 @@ uint32_t platform_get_rand();
 
 void platform_reboot();
 
-void platform_bootloader();
+extern "C" void platform_bootloader();
+extern "C" bool platform_has_bootloader();
 
 SysMutex *platform_mutex();
 
