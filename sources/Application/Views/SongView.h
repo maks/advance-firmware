@@ -22,7 +22,7 @@ struct SelectionResampleRequest;
 class SongView : public ScreenView, public I_Observer {
 public:
   // The normal body starts below the two small-font information rows.
-  GUIPoint GetAnchor() override { return GUIPoint(5, 0); }
+  GUIPoint GetAnchor() override { return GUIPoint(4, 0); }
 
   SongView(GUIWindow &w, ViewData *viewData);
   ~SongView() override;

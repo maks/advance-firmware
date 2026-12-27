@@ -25,7 +25,7 @@ class PhraseView : public ScreenView {
 
 public:
   // The normal body starts below the two small-font information rows.
-  GUIPoint GetAnchor() override { return GUIPoint(5, 0); }
+  GUIPoint GetAnchor() override { return GUIPoint(4, 0); }
 
   PhraseView(GUIWindow &w, ViewData *viewData);
   ~PhraseView();

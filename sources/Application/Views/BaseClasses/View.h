@@ -139,11 +139,11 @@ public:
   static TextLayout GetDefaultTextLayout() {
     static constexpr TextRegion regions[] = {
         {8, 4, 704, 24, TEXT_FONT_SMALL},
-        {8, 90, 692, 510, TEXT_FONT_NORMAL},
+        {30, 90, 670, 510, TEXT_FONT_NORMAL},
         {8, 600, 80, 120, TEXT_FONT_SMALL},
         // Next normal column starts at x=96, leaving an 8px gap after the map.
         {96, 600, 616, 120, TEXT_FONT_NORMAL},
-        {700, 90, 20, 480, TEXT_FONT_TINY},
+        {8, 90, 20, 480, TEXT_FONT_TINY},
         {8, 36, 704, 48, TEXT_FONT_SMALL},
     };
     return {regions, sizeof(regions) / sizeof(regions[0])};
