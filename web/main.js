@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
-import createPicoTrackerModule from './wasm/picotracker.js';
+import createPicoTrackerModule from './wasm/picotracker.js?v=3.3.0';
+
+const WASM_VERSION = '3.3.0';
 import {
   attachTouchControls,
   createInputManager,
@@ -477,7 +479,9 @@ async function boot() {
       print: (text) => console.log('[STDOUT]', text),
       printErr: (text) => console.error('[STDERR]', text),
       locateFile: (path, prefix) => {
-        if (path.endsWith('.wasm')) return (prefix || './wasm/') + path;
+        if (path.endsWith('.wasm') || path.endsWith('.js')) {
+          return `${prefix || './wasm/'}${path}?v=${WASM_VERSION}`;
+        }
         return prefix + path;
       },
       preRun: [(mod) => {
