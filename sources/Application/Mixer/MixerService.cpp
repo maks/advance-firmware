@@ -163,6 +163,9 @@ bool MixerService::Init(Project *project) {
     master_.SetName("Master");
   }
 
+  master_.ClearPostEffects();
+  master_.AddPostEffect(project->GetCompressorEffect());
+
   if (out_) {
     result = out_->Init();
     if (result) {
@@ -195,6 +198,7 @@ void MixerService::Close() {
     out_->RemoveObserver(*MidiService::GetInstance());
     out_->Close();
     out_->ClearModules();
+    master_.ClearPostEffects();
     master_.ClearModules();
   }
   lineInMixer_.SetGain(kAudioSampleZero);
@@ -274,6 +278,9 @@ void MixerService::ClearOutputEffectTailsLocked() {
     if (outputEffects_[i].has_value()) {
       outputEffects_[i].value().ResetState();
     }
+  }
+  if (project_ && project_->GetCompressorEffect()) {
+    project_->GetCompressorEffect()->Reset();
   }
 }
 

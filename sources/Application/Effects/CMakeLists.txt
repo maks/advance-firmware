@@ -3,6 +3,7 @@
 # Copyright (c) 2026 xiphonics, inc.
 
 add_library(application_effects
+  CompressorOutputEffect.cpp
   DattorroReverb.cpp
   DattorroReverbOutputEffect.cpp
   DelayOutputEffect.cpp
@@ -11,6 +12,7 @@ add_library(application_effects
 )
 
 set_source_files_properties(
+  CompressorOutputEffect.cpp
   DattorroReverb.cpp
   DattorroReverbOutputEffect.cpp
   DelayOutputEffect.cpp

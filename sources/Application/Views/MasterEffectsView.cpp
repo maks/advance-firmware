@@ -12,6 +12,7 @@
  */
 
 #include "MasterEffectsView.h"
+#include "Application/Effects/CompressorOutputEffect.h"
 #include "Application/Effects/DattorroReverbOutputEffect.h"
 #include "Application/Effects/DelayOutputEffect.h"
 #include "Application/Effects/OutputEffect.h"
@@ -26,6 +27,8 @@ constexpr int32_t DelayColumnX = 1;
 constexpr int32_t ReverbColumnX = 15;
 constexpr int32_t EffectHeaderY = 0;
 constexpr int32_t ParameterBaseY = 1;
+constexpr int32_t LowerEffectHeaderY = 9;
+constexpr int32_t LowerParameterBaseY = 10;
 
 } // namespace
 
@@ -41,6 +44,7 @@ void MasterEffectsView::Reset() {
   fieldList_.clear();
   delayParameterFields_.clear();
   reverbParameterFields_.clear();
+  compressorParameterFields_.clear();
   initFields();
 }
 
@@ -116,20 +120,25 @@ void MasterEffectsView::initFields() {
 
   delayParameterFields_.clear();
   reverbParameterFields_.clear();
+  compressorParameterFields_.clear();
 
   OutputEffect *reverb = project->GetOutputEffect(kOutputEffectReverbIndex);
   OutputEffect *delay = project->GetOutputEffect(kOutputEffectDelayIndex);
+  OutputEffect *compressor = project->GetCompressorEffect();
   NAssert(reverb != nullptr);
   NAssert(delay != nullptr);
-  if (!reverb || !delay) {
+  NAssert(compressor != nullptr);
+  if (!reverb || !delay || !compressor) {
     return;
   }
 
   fillDelayFields(*delay);
   fillReverbFields(*reverb);
+  fillCompressorFields(*compressor);
 
   NAssert(delayParameterFields_.size() == DelayParameterFieldCount);
   NAssert(reverbParameterFields_.size() == ReverbParameterFieldCount);
+  NAssert(compressorParameterFields_.size() == CompressorParameterFieldCount);
   if (!delayParameterFields_.empty()) {
     SetFocus(&delayParameterFields_.front());
   }
@@ -222,12 +231,56 @@ void MasterEffectsView::fillDelayFields(OutputEffect &effect) {
   fieldList_.push_back(&delayParameterFields_.back());
 }
 
+void MasterEffectsView::fillCompressorFields(OutputEffect &effect) {
+  Variable *threshold = effect.FindVariable(FourCC::VarCompressorThreshold);
+  NAssert(threshold != nullptr);
+  compressorParameterFields_.emplace_back(
+      GUIPoint(DelayColumnX, LowerParameterBaseY), *threshold,
+      "Thresh:   %2.2X", CompressorOutputEffect::MinimumParameterValue,
+      CompressorOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&compressorParameterFields_.back());
+
+  Variable *ratio = effect.FindVariable(FourCC::VarCompressorRatio);
+  NAssert(ratio != nullptr);
+  compressorParameterFields_.emplace_back(
+      GUIPoint(DelayColumnX, LowerParameterBaseY + 1), *ratio,
+      "Ratio:    %2.2X", CompressorOutputEffect::MinimumParameterValue,
+      CompressorOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&compressorParameterFields_.back());
+
+  Variable *attack = effect.FindVariable(FourCC::VarCompressorAttack);
+  NAssert(attack != nullptr);
+  compressorParameterFields_.emplace_back(
+      GUIPoint(DelayColumnX, LowerParameterBaseY + 2), *attack,
+      "Attack:   %2.2X", CompressorOutputEffect::MinimumParameterValue,
+      CompressorOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&compressorParameterFields_.back());
+
+  Variable *release = effect.FindVariable(FourCC::VarCompressorRelease);
+  NAssert(release != nullptr);
+  compressorParameterFields_.emplace_back(
+      GUIPoint(DelayColumnX, LowerParameterBaseY + 3), *release,
+      "Release:  %2.2X", CompressorOutputEffect::MinimumParameterValue,
+      CompressorOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&compressorParameterFields_.back());
+
+  Variable *makeup = effect.FindVariable(FourCC::VarCompressorMakeup);
+  NAssert(makeup != nullptr);
+  compressorParameterFields_.emplace_back(
+      GUIPoint(DelayColumnX, LowerParameterBaseY + 4), *makeup,
+      "Makeup:   %2.2X", CompressorOutputEffect::MinimumParameterValue,
+      CompressorOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&compressorParameterFields_.back());
+}
+
 void MasterEffectsView::drawEffectHeaders() {
   GUITextProperties properties;
   SetColor(CD_HILITE2);
   DrawRegionString(TEXT_REGION_BODY, DelayColumnX, EffectHeaderY, "Delay",
                    properties);
   DrawRegionString(TEXT_REGION_BODY, ReverbColumnX, EffectHeaderY, "Reverb",
+                   properties);
+  DrawRegionString(TEXT_REGION_BODY, DelayColumnX, LowerEffectHeaderY, "Comp",
                    properties);
 }
 

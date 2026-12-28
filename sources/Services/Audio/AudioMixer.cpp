@@ -12,6 +12,7 @@
  */
 
 #include "AudioMixer.h"
+#include "Application/Effects/OutputEffect.h"
 #include "System/Console/Trace.h"
 #include "System/Profiler/DWTProfiler.h"
 #include "System/System/System.h"
@@ -134,6 +135,18 @@ bool AudioMixer::Render(AudioSample *buffer, int samplecount) {
     }
   }
 
+  // Apply post-sum insert effects (e.g. master compressor, chorus/flanger)
+  // before the master fader so thresholds behave consistently regardless of
+  // master output level.
+  if (gotData && !postEffects_.empty()) {
+    for (auto *effect : postEffects_) {
+      if (effect) {
+        effect->PrepareRender();
+        effect->Render(buffer, buffer, samplecount);
+      }
+    }
+  }
+
   // Apply volume to mix of all of this instance's "sub" audiomixers
   // TODO (democloid): This is wildly inefficient, doing this loop takes 4 - 5
   // times the time it takes a mix loop above. Some tests show that at least
@@ -225,3 +238,16 @@ void AudioMixer::RemoveModule(AudioModule &module) {
 }
 
 void AudioMixer::ClearModules() { modules_.clear(); }
+
+void AudioMixer::AddPostEffect(OutputEffect *effect) {
+  if (!effect) {
+    return;
+  }
+  if (postEffects_.full()) {
+    Trace::Error("AUDIOMIXER", "Post-effect list full");
+    return;
+  }
+  postEffects_.push_back(effect);
+}
+
+void AudioMixer::ClearPostEffects() { postEffects_.clear(); }

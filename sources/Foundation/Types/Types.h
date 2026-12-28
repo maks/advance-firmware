@@ -469,6 +469,12 @@ struct FourCC {
     VarLineInMixLevel,
     // Keep new persisted IDs at the end so existing numeric IDs do not move.
     ActionUsbDiskAccess,
+    // Keep new persisted IDs at the end so existing numeric IDs do not move.
+    VarCompressorThreshold,
+    VarCompressorRatio,
+    VarCompressorAttack,
+    VarCompressorRelease,
+    VarCompressorMakeup,
   };
   ETL_DECLARE_ENUM_TYPE(FourCC, uint16_t)
   // Not all enums need reflection. Only cases where we need reflection is the
@@ -671,6 +677,11 @@ struct FourCC {
   ETL_ENUM_TYPE(VarReverbModulationRate, "reverbmodrate")
   ETL_ENUM_TYPE(VarReverbModulationDepth, "reverbmoddepth")
   ETL_ENUM_TYPE(VarReverbDiffuse, "reverbdiffuse")
+  ETL_ENUM_TYPE(VarCompressorThreshold, "compthresh")
+  ETL_ENUM_TYPE(VarCompressorRatio, "compratio")
+  ETL_ENUM_TYPE(VarCompressorAttack, "compattack")
+  ETL_ENUM_TYPE(VarCompressorRelease, "comprelease")
+  ETL_ENUM_TYPE(VarCompressorMakeup, "compmakeup")
 
   ETL_ENUM_TYPE(ActionEdit, "edit")
   ETL_ENUM_TYPE(ActionExport, "export")

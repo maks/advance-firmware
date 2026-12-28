@@ -14,6 +14,7 @@
 #ifndef _PROJECT_H_
 #define _PROJECT_H_
 
+#include "Application/Effects/CompressorOutputEffect.h"
 #include "Application/Effects/DattorroReverbOutputEffect.h"
 #include "Application/Effects/DelayOutputEffect.h"
 #include "Application/Effects/OutputEffectConstants.h"
@@ -52,6 +53,8 @@ public:
   int GetFXSend(int sourceFx, int destinationFx);
   OutputEffect *GetOutputEffect(int fx);
   const OutputEffect *GetOutputEffect(int fx) const;
+  OutputEffect *GetCompressorEffect() { return &compressorEffect_; }
+  const OutputEffect *GetCompressorEffect() const { return &compressorEffect_; }
   bool IsMixRoutingDirty() const;
   void ClearMixRoutingDirty();
   bool Wrap();
@@ -78,13 +81,14 @@ public:
   virtual void RestoreContent(PersistencyDocument *doc);
 
 private:
-  etl::vector<Variable *, 80> variables_;
+  etl::vector<Variable *, 96> variables_;
 
   InstrumentBank instrumentBank_;
   NoneOutputEffect fx1Effect_;
   NoneOutputEffect fx2Effect_;
   DelayOutputEffect delayEffect_;
   DattorroReverbOutputEffect reverbEffect_;
+  CompressorOutputEffect compressorEffect_;
   OutputEffect *outputEffects_[OUTPUT_EFFECT_COUNT];
   int tempoNudge_;
   unsigned long lastTap_[MAX_TAP];
