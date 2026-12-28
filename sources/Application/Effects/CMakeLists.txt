@@ -3,6 +3,8 @@
 # Copyright (c) 2026 xiphonics, inc.
 
 add_library(application_effects
+  ChorusFlangerOutputEffect.cpp
+  CompressorOutputEffect.cpp
   DattorroReverb.cpp
   DattorroReverbOutputEffect.cpp
   DelayOutputEffect.cpp
@@ -11,6 +13,8 @@ add_library(application_effects
 )
 
 set_source_files_properties(
+  ChorusFlangerOutputEffect.cpp
+  CompressorOutputEffect.cpp
   DattorroReverb.cpp
   DattorroReverbOutputEffect.cpp
   DelayOutputEffect.cpp
@@ -19,6 +23,7 @@ set_source_files_properties(
 )
 
 target_link_libraries(application_effects PUBLIC
+  braids
   foundation_services
   foundation_variables
   profiler

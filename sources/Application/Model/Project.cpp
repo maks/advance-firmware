@@ -153,7 +153,7 @@ Project::Project(const char *name)
       mixRoutingDirty_(true) {
 
   outputEffects_[kOutputEffectSlot1Index] = &fx1Effect_;
-  outputEffects_[kOutputEffectSlot2Index] = &fx2Effect_;
+  outputEffects_[kOutputEffectChorusFlangerIndex] = &chorusFlangerEffect_;
   outputEffects_[kOutputEffectDelayIndex] = &delayEffect_;
   outputEffects_[kOutputEffectReverbIndex] = &reverbEffect_;
 
@@ -225,6 +225,12 @@ Project::Project(const char *name)
     this->variables_.insert(variables_.end(), parameter);
   }
   for (Variable *parameter : reverbEffect_.GetVariables()) {
+    this->variables_.insert(variables_.end(), parameter);
+  }
+  for (Variable *parameter : compressorEffect_.GetVariables()) {
+    this->variables_.insert(variables_.end(), parameter);
+  }
+  for (Variable *parameter : chorusFlangerEffect_.GetVariables()) {
     this->variables_.insert(variables_.end(), parameter);
   }
 
@@ -319,6 +325,10 @@ void Project::Load(const char *name) {
   delayEffect_.Reset();
   reverbEffect_.ResetParameters();
   reverbEffect_.Reset();
+  compressorEffect_.ResetParameters();
+  compressorEffect_.Reset();
+  chorusFlangerEffect_.ResetParameters();
+  chorusFlangerEffect_.Reset();
   Groove::GetInstance()->Clear();
 
   tempo_.Reset();

@@ -25,6 +25,7 @@
 #include <cstdint>
 
 struct DWTProfileStats;
+class OutputEffect;
 
 class AudioMixer : public AudioModule {
 public:
@@ -37,6 +38,9 @@ public:
   void SetRenderGain(AudioSample gain);
   void SetName(etl::string<12> name) { name_ = name; };
   void SetRenderProfileStats(DWTProfileStats *stats) { profileStats_ = stats; }
+  void SetPostEffectProfileStats(DWTProfileStats *stats) {
+    postEffectProfileStats_ = stats;
+  }
   void SetProfileMixMath(bool enabled) { profileMixMath_ = enabled; }
   static DWTProfileStats *GetMixProfileStats();
 
@@ -44,6 +48,7 @@ public:
   void AddModule(AudioModule &module);
   void RemoveModule(AudioModule &module);
   void ClearModules();
+  void SetPostEffect(OutputEffect *effect);
 
 private:
   bool enableRendering_;
@@ -53,9 +58,11 @@ private:
   AudioSample renderGain_;
   etl::string<12> name_;
   DWTProfileStats *profileStats_ = nullptr;
+  DWTProfileStats *postEffectProfileStats_ = nullptr;
   bool profileMixMath_ = false;
   static constexpr size_t MaxModules = 16;
   etl::vector<AudioModule *, MaxModules> modules_;
+  OutputEffect *postEffect_ = nullptr;
 
   // hold the avg volume of a buffer worth of samples for each audiomodule in
   // the mix

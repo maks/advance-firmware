@@ -47,9 +47,9 @@ protected:
   void togglePlay();
 
 private:
-  // FX1 and FX2 remain reserved but are hidden until they have effects.
+  // FX1 remains reserved and hidden until it has an effect.
   static constexpr int MixerEffectRowCount =
-      OUTPUT_EFFECT_COUNT - kOutputEffectDelayIndex;
+      OUTPUT_EFFECT_COUNT - kOutputEffectChorusFlangerIndex;
   // Volume, the effect sends and the live line input level
   static constexpr int MixerRowCount = 2 + MixerEffectRowCount;
   static constexpr int MixerStripCount = SONG_CHANNEL_COUNT + 1;

@@ -36,8 +36,11 @@ add_executable(picoTracker_tests
   usb_audio_handoff_tests.cpp
   ../sources/Adapters/adv/usb/usb_audio_handoff.cpp
   ../sources/Services/Audio/AudioDriver.cpp
+  ../sources/Services/Audio/AudioMixer.cpp
   line_in_mixer_tests.cpp
   ../sources/Application/Mixer/LineInMixer.cpp
+  chorus_flanger_output_effect_tests.cpp
+  compressor_output_effect_tests.cpp
   delay_output_effect_tests.cpp
   dattorro_reverb_tests.cpp
   midi_in_device_tests.cpp
@@ -134,6 +137,8 @@ add_executable(picoTracker_tests
   ../sources/Application/Instruments/WavFile.cpp
   ../sources/Application/Instruments/WavFileWriter.cpp
   ../sources/Application/Instruments/AdvanceFM6/FM6Dx7Patch.cpp
+  ../sources/Application/Effects/ChorusFlangerOutputEffect.cpp
+  ../sources/Application/Effects/CompressorOutputEffect.cpp
   ../sources/Application/Effects/DelayOutputEffect.cpp
   ../sources/Application/Effects/DattorroReverb.cpp
   ../sources/Application/Effects/OutputEffect.cpp
@@ -357,6 +362,8 @@ add_executable(picoTracker_instr_import_e2e_tests
   ../sources/Application/Instruments/AdvanceFM6/FM6Voice.cpp
   ../sources/Application/Instruments/AdvanceSID/AdvanceSID.cpp
   ../sources/Application/Effects/DattorroReverb.cpp
+  ../sources/Application/Effects/ChorusFlangerOutputEffect.cpp
+  ../sources/Application/Effects/CompressorOutputEffect.cpp
   ../sources/Application/Effects/DelayOutputEffect.cpp
   ../sources/Application/Effects/OutputEffect.cpp
   ../sources/Application/Effects/OutputEffectSlot.cpp

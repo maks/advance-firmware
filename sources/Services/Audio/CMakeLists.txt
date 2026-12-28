@@ -7,6 +7,7 @@ add_library(services_audio
 )
 
 target_link_libraries(services_audio PUBLIC
+  application_effects
   application_instruments
   application_player
 )
