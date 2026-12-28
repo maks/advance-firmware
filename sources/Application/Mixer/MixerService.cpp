@@ -44,17 +44,23 @@ constexpr uint16_t kProfileOrderOutputFx1 = 60;
 constexpr uint16_t kProfileOrderOutputFx2 = 61;
 constexpr uint16_t kProfileOrderOutputFx3 = 62;
 constexpr uint16_t kProfileOrderOutputFx4 = 63;
-constexpr uint16_t kProfileOrderOutputFxTotal = 64;
+constexpr uint16_t kProfileOrderMasterComp = 64;
+constexpr uint16_t kProfileOrderOutputFxTotal = 65;
 constexpr uint32_t kOutputEffectsBudgetPctX1000 = 40000U;
 constexpr uint32_t kChorusBudgetPctX1000 = 5000U;
 constexpr uint32_t kDelayBudgetPctX1000 = 10000U;
 constexpr uint32_t kReverbBudgetPctX1000 = 30000U;
+constexpr uint32_t kCompressorBudgetPctX1000 = 5000U;
 
 DWTProfileStats gOutputEffectProfiles[OUTPUT_EFFECT_COUNT] = {
     {.name_ = "ofx1"},
     {.name_ = "chorus", .budgetPctX1000_ = kChorusBudgetPctX1000},
     {.name_ = "delay", .budgetPctX1000_ = kDelayBudgetPctX1000},
     {.name_ = "reverb", .budgetPctX1000_ = kReverbBudgetPctX1000},
+};
+DWTProfileStats gMasterCompressorProfile = {
+    .name_ = "comp",
+    .budgetPctX1000_ = kCompressorBudgetPctX1000,
 };
 DWTProfileStats gOutputEffectTotalProfile = {
     .name_ = "fx total",
@@ -71,16 +77,19 @@ void registerOutputEffectProfiles() {
   gOutputEffectProfiles[1].displayOrder_ = kProfileOrderOutputFx2;
   gOutputEffectProfiles[2].displayOrder_ = kProfileOrderOutputFx3;
   gOutputEffectProfiles[3].displayOrder_ = kProfileOrderOutputFx4;
+  gMasterCompressorProfile.displayOrder_ = kProfileOrderMasterComp;
   gOutputEffectTotalProfile.displayOrder_ = kProfileOrderOutputFxTotal;
   gOutputEffectTotalProfile.aggregateChildren_[0] = &gOutputEffectProfiles[0];
   gOutputEffectTotalProfile.aggregateChildren_[1] = &gOutputEffectProfiles[1];
   gOutputEffectTotalProfile.aggregateChildren_[2] = &gOutputEffectProfiles[2];
   gOutputEffectTotalProfile.aggregateChildren_[3] = &gOutputEffectProfiles[3];
-  gOutputEffectTotalProfile.aggregateChildCount_ = OUTPUT_EFFECT_COUNT;
+  gOutputEffectTotalProfile.aggregateChildren_[4] = &gMasterCompressorProfile;
+  gOutputEffectTotalProfile.aggregateChildCount_ = OUTPUT_EFFECT_COUNT + 1;
 
   for (int i = 0; i < OUTPUT_EFFECT_COUNT; ++i) {
     RegisterDWTProfileStats(&gOutputEffectProfiles[i]);
   }
+  RegisterDWTProfileStats(&gMasterCompressorProfile);
   RegisterDWTProfileStats(&gOutputEffectTotalProfile);
   registered = true;
 }
@@ -90,6 +99,7 @@ void registerOutputEffectProfiles() {
 MixerService::MixerService() : master_(), sync_(platform_mutex()) {
   registerOutputEffectProfiles();
   master_.SetProfileMixMath(true);
+  master_.SetPostEffectProfileStats(&gMasterCompressorProfile);
   OutputEffectSlot::SetMixProfileStats(AudioMixer::GetMixProfileStats());
   out_ = 0;
   project_ = NULL;

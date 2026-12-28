@@ -33,7 +33,7 @@ struct DWTProfileStats {
   uint16_t displayOrder_ = 0;
   uint32_t budgetPctX1000_ = 0;
   uint64_t totalCycles_ = 0;
-  const DWTProfileStats *aggregateChildren_[4] = {};
+  const DWTProfileStats *aggregateChildren_[5] = {};
   uint8_t aggregateChildCount_ = 0;
   DWTProfileStats *next_ = nullptr;
   bool registered_ = false;

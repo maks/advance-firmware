@@ -54,8 +54,8 @@ static_assert(kFlangerBaseDelayFrames - kFlangerMaxDepthFrames >= 1.0f &&
               "Flanger delay range must fit within the delay buffer");
 
 const char *const kModeNames[ChorusFlangerOutputEffect::ModeCount] = {
-    "CHORUS",
-    "FLANGE",
+    "CHO",
+    "FLA",
 };
 
 #if defined(ADV) && !defined(HOST_TEST) && !defined(WASM)

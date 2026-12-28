@@ -138,6 +138,7 @@ bool AudioMixer::Render(AudioSample *buffer, int samplecount) {
   // Apply post-sum insert effect (e.g. master compressor) before the master
   // fader so thresholds behave consistently regardless of master output level.
   if (gotData && postEffect_) {
+    ScopedDWTProfile postEffectProfile(postEffectProfileStats_);
     postEffect_->PrepareRender();
     postEffect_->Render(buffer, buffer, samplecount);
   }
