@@ -36,6 +36,7 @@ add_executable(picoTracker_tests
   usb_audio_handoff_tests.cpp
   ../sources/Adapters/adv/usb/usb_audio_handoff.cpp
   ../sources/Services/Audio/AudioDriver.cpp
+  ../sources/Services/Audio/AudioMixer.cpp
   line_in_mixer_tests.cpp
   ../sources/Application/Mixer/LineInMixer.cpp
   chorus_flanger_output_effect_tests.cpp

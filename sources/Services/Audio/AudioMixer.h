@@ -45,8 +45,7 @@ public:
   void AddModule(AudioModule &module);
   void RemoveModule(AudioModule &module);
   void ClearModules();
-  void AddPostEffect(OutputEffect *effect);
-  void ClearPostEffects();
+  void SetPostEffect(OutputEffect *effect);
 
 private:
   bool enableRendering_;
@@ -58,9 +57,8 @@ private:
   DWTProfileStats *profileStats_ = nullptr;
   bool profileMixMath_ = false;
   static constexpr size_t MaxModules = 16;
-  static constexpr size_t MaxPostEffects = 2;
   etl::vector<AudioModule *, MaxModules> modules_;
-  etl::vector<OutputEffect *, MaxPostEffects> postEffects_;
+  OutputEffect *postEffect_ = nullptr;
 
   // hold the avg volume of a buffer worth of samples for each audiomodule in
   // the mix

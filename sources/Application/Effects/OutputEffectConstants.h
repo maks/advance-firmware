@@ -13,9 +13,10 @@
 #include <cstdint>
 
 static constexpr int kOutputEffectSlot1Index = 0;
-static constexpr int kOutputEffectSlot2Index = 1;
+static constexpr int kOutputEffectChorusFlangerIndex = 1;
 static constexpr int kOutputEffectDelayIndex = 2;
 static constexpr int kOutputEffectReverbIndex = 3;
+static constexpr int kOutputEffectSlot2Index = kOutputEffectChorusFlangerIndex;
 static constexpr int kOutputEffectSlot3Index = kOutputEffectDelayIndex;
 static constexpr int kOutputEffectSlot4Index = kOutputEffectReverbIndex;
 static constexpr int OUTPUT_EFFECT_COUNT = kOutputEffectSlot4Index + 1;

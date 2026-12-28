@@ -35,20 +35,16 @@ public:
 
   static constexpr uint32_t kBufferFrameCount = 2048; // ~46.4 ms @ 44.1 kHz
   static constexpr uint32_t kBufferMask = kBufferFrameCount - 1;
-  static constexpr size_t kMemorySize =
+  static constexpr size_t kInternalMemorySize =
       static_cast<size_t>(kBufferFrameCount) * sizeof(AudioSample) * 2U;
+  static constexpr size_t kExternalMemorySize = 0;
 
   ChorusFlangerOutputEffect();
 
-  int32_t GetTailFrameCount() const override;
+  int32_t GetTailFrameCount() const override { return tailFrameCount_; }
   void Reset() override;
   void Render(const AudioSample *input, AudioSample *output,
               int samplecount) override;
-
-  int GetMode() const { return mode_.GetInt(); }
-  int GetRate() const { return rate_.GetInt(); }
-  int GetDepth() const { return depth_.GetInt(); }
-  int GetFeedback() const { return feedback_.GetInt(); }
 
 private:
   struct StereoFrame {
@@ -69,12 +65,12 @@ private:
 
   StereoFrame *delayBuffer_ = nullptr;
   uint32_t writeFrame_ = 0;
-  float lfoPhase_ = 0.0f;
-  float lfoPhaseInc_ = 0.0f;
+  uint32_t lfoPhase_ = 0;
+  uint32_t lfoPhaseInc_ = 0;
   float baseDelayFrames_ = 0.0f;
   float depthFrames_ = 0.0f;
   float feedbackGain_ = 0.0f;
-  uint16_t feedbackTailRepeatCount_ = 1;
+  int32_t tailFrameCount_ = 0;
 };
 
 static_assert((ChorusFlangerOutputEffect::kBufferFrameCount &

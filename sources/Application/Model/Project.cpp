@@ -153,7 +153,7 @@ Project::Project(const char *name)
       mixRoutingDirty_(true) {
 
   outputEffects_[kOutputEffectSlot1Index] = &fx1Effect_;
-  outputEffects_[kOutputEffectSlot2Index] = &chorusFlangerEffect_;
+  outputEffects_[kOutputEffectChorusFlangerIndex] = &chorusFlangerEffect_;
   outputEffects_[kOutputEffectDelayIndex] = &delayEffect_;
   outputEffects_[kOutputEffectReverbIndex] = &reverbEffect_;
 

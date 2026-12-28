@@ -135,16 +135,11 @@ bool AudioMixer::Render(AudioSample *buffer, int samplecount) {
     }
   }
 
-  // Apply post-sum insert effects (e.g. master compressor, chorus/flanger)
-  // before the master fader so thresholds behave consistently regardless of
-  // master output level.
-  if (gotData && !postEffects_.empty()) {
-    for (auto *effect : postEffects_) {
-      if (effect) {
-        effect->PrepareRender();
-        effect->Render(buffer, buffer, samplecount);
-      }
-    }
+  // Apply post-sum insert effect (e.g. master compressor) before the master
+  // fader so thresholds behave consistently regardless of master output level.
+  if (gotData && postEffect_) {
+    postEffect_->PrepareRender();
+    postEffect_->Render(buffer, buffer, samplecount);
   }
 
   // Apply volume to mix of all of this instance's "sub" audiomixers
@@ -239,15 +234,4 @@ void AudioMixer::RemoveModule(AudioModule &module) {
 
 void AudioMixer::ClearModules() { modules_.clear(); }
 
-void AudioMixer::AddPostEffect(OutputEffect *effect) {
-  if (!effect) {
-    return;
-  }
-  if (postEffects_.full()) {
-    Trace::Error("AUDIOMIXER", "Post-effect list full");
-    return;
-  }
-  postEffects_.push_back(effect);
-}
-
-void AudioMixer::ClearPostEffects() { postEffects_.clear(); }
+void AudioMixer::SetPostEffect(OutputEffect *effect) { postEffect_ = effect; }

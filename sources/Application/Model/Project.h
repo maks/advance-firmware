@@ -55,11 +55,6 @@ public:
   OutputEffect *GetOutputEffect(int fx);
   const OutputEffect *GetOutputEffect(int fx) const;
   OutputEffect *GetCompressorEffect() { return &compressorEffect_; }
-  const OutputEffect *GetCompressorEffect() const { return &compressorEffect_; }
-  OutputEffect *GetChorusFlangerEffect() { return &chorusFlangerEffect_; }
-  const OutputEffect *GetChorusFlangerEffect() const {
-    return &chorusFlangerEffect_;
-  }
   bool IsMixRoutingDirty() const;
   void ClearMixRoutingDirty();
   bool Wrap();

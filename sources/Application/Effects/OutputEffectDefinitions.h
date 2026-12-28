@@ -12,11 +12,16 @@
 #include "Foundation/Types/Types.h"
 #include "OutputEffectConstants.h"
 
+inline constexpr bool IsOutputEffectSlotActive(int slot) {
+  return slot == kOutputEffectChorusFlangerIndex ||
+         slot == kOutputEffectDelayIndex || slot == kOutputEffectReverbIndex;
+}
+
 inline constexpr const char *GetOutputEffectShortNameForSlot(int slot) {
   switch (slot) {
   case kOutputEffectSlot1Index:
     return "FX1";
-  case kOutputEffectSlot2Index:
+  case kOutputEffectChorusFlangerIndex:
     return "C/F";
   case kOutputEffectDelayIndex:
     return "DLY";
@@ -31,7 +36,7 @@ inline constexpr const char *GetOutputEffectDisplayNameForSlot(int slot) {
   switch (slot) {
   case kOutputEffectSlot1Index:
     return "FX1";
-  case kOutputEffectSlot2Index:
+  case kOutputEffectChorusFlangerIndex:
     return "CHORUS/FLANGE";
   case kOutputEffectDelayIndex:
     return "DELAY";
@@ -46,7 +51,7 @@ inline constexpr const char *GetOutputEffectFileStemForSlot(int slot) {
   switch (slot) {
   case kOutputEffectSlot1Index:
     return "fx1";
-  case kOutputEffectSlot2Index:
+  case kOutputEffectChorusFlangerIndex:
     return "chorus";
   case kOutputEffectDelayIndex:
     return "delay";
@@ -61,7 +66,7 @@ inline constexpr FourCC GetOutputEffectReturnVariableId(int slot) {
   switch (slot) {
   case kOutputEffectSlot1Index:
     return FourCC::VarFX1Volume;
-  case kOutputEffectSlot2Index:
+  case kOutputEffectChorusFlangerIndex:
     return FourCC::VarFX2Volume;
   case kOutputEffectDelayIndex:
     return FourCC::VarFX3Volume;
@@ -75,7 +80,7 @@ inline constexpr FourCC GetOutputEffectReturnVariableId(int slot) {
 inline constexpr FourCC GetOutputEffectRouteVariableId(int source,
                                                        int destination) {
   if (source == kOutputEffectSlot1Index &&
-      destination == kOutputEffectSlot2Index) {
+      destination == kOutputEffectChorusFlangerIndex) {
     return FourCC::VarFX1ToFX2Send;
   }
   if (source == kOutputEffectSlot1Index &&
@@ -86,11 +91,11 @@ inline constexpr FourCC GetOutputEffectRouteVariableId(int source,
       destination == kOutputEffectReverbIndex) {
     return FourCC::VarFX1ToFX4Send;
   }
-  if (source == kOutputEffectSlot2Index &&
+  if (source == kOutputEffectChorusFlangerIndex &&
       destination == kOutputEffectDelayIndex) {
     return FourCC::VarFX2ToFX3Send;
   }
-  if (source == kOutputEffectSlot2Index &&
+  if (source == kOutputEffectChorusFlangerIndex &&
       destination == kOutputEffectReverbIndex) {
     return FourCC::VarFX2ToFX4Send;
   }

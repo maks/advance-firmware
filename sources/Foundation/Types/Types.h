@@ -467,15 +467,12 @@ struct FourCC {
     VarAudioOutput,
     // Keep new persisted IDs at the end so existing numeric IDs do not move.
     VarLineInMixLevel,
-    // Keep new persisted IDs at the end so existing numeric IDs do not move.
     ActionUsbDiskAccess,
-    // Keep new persisted IDs at the end so existing numeric IDs do not move.
     VarCompressorThreshold,
     VarCompressorRatio,
     VarCompressorAttack,
     VarCompressorRelease,
     VarCompressorMakeup,
-    // Keep new persisted IDs at the end so existing numeric IDs do not move.
     VarChorusFlangerMode,
     VarChorusFlangerRate,
     VarChorusFlangerDepth,

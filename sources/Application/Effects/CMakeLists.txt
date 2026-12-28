@@ -23,6 +23,7 @@ set_source_files_properties(
 )
 
 target_link_libraries(application_effects PUBLIC
+  braids
   foundation_services
   foundation_variables
   profiler

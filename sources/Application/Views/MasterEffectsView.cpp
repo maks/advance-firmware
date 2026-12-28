@@ -129,7 +129,7 @@ void MasterEffectsView::initFields() {
   OutputEffect *delay = project->GetOutputEffect(kOutputEffectDelayIndex);
   OutputEffect *compressor = project->GetCompressorEffect();
   OutputEffect *chorusFlanger =
-      project->GetOutputEffect(kOutputEffectSlot2Index);
+      project->GetOutputEffect(kOutputEffectChorusFlangerIndex);
   NAssert(reverb != nullptr);
   NAssert(delay != nullptr);
   NAssert(compressor != nullptr);
@@ -288,8 +288,8 @@ void MasterEffectsView::fillChorusFlangerFields(OutputEffect &effect) {
   Variable *mode = effect.FindVariable(FourCC::VarChorusFlangerMode);
   NAssert(mode != nullptr);
   chorusFlangerParameterFields_.emplace_back(
-      GUIPoint(ReverbColumnX, LowerParameterBaseY), *mode, "Mode:       %s",
-      0, ChorusFlangerOutputEffect::ModeCount - 1, 1, 1);
+      GUIPoint(ReverbColumnX, LowerParameterBaseY), *mode, "Mode:       %s", 0,
+      ChorusFlangerOutputEffect::ModeCount - 1, 1, 1);
   fieldList_.push_back(&chorusFlangerParameterFields_.back());
 
   Variable *rate = effect.FindVariable(FourCC::VarChorusFlangerRate);
@@ -317,7 +317,7 @@ void MasterEffectsView::fillChorusFlangerFields(OutputEffect &effect) {
   fieldList_.push_back(&chorusFlangerParameterFields_.back());
 
   Variable *delaySend = project.FindVariable(GetOutputEffectRouteVariableId(
-      kOutputEffectSlot2Index, kOutputEffectDelayIndex));
+      kOutputEffectChorusFlangerIndex, kOutputEffectDelayIndex));
   NAssert(delaySend != nullptr);
   chorusFlangerParameterFields_.emplace_back(
       GUIPoint(ReverbColumnX, LowerParameterBaseY + 4), *delaySend,
@@ -325,7 +325,7 @@ void MasterEffectsView::fillChorusFlangerFields(OutputEffect &effect) {
   fieldList_.push_back(&chorusFlangerParameterFields_.back());
 
   Variable *reverbSend = project.FindVariable(GetOutputEffectRouteVariableId(
-      kOutputEffectSlot2Index, kOutputEffectReverbIndex));
+      kOutputEffectChorusFlangerIndex, kOutputEffectReverbIndex));
   NAssert(reverbSend != nullptr);
   chorusFlangerParameterFields_.emplace_back(
       GUIPoint(ReverbColumnX, LowerParameterBaseY + 5), *reverbSend,

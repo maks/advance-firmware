@@ -46,12 +46,13 @@ constexpr uint16_t kProfileOrderOutputFx3 = 62;
 constexpr uint16_t kProfileOrderOutputFx4 = 63;
 constexpr uint16_t kProfileOrderOutputFxTotal = 64;
 constexpr uint32_t kOutputEffectsBudgetPctX1000 = 40000U;
+constexpr uint32_t kChorusBudgetPctX1000 = 5000U;
 constexpr uint32_t kDelayBudgetPctX1000 = 10000U;
 constexpr uint32_t kReverbBudgetPctX1000 = 30000U;
 
 DWTProfileStats gOutputEffectProfiles[OUTPUT_EFFECT_COUNT] = {
     {.name_ = "ofx1"},
-    {.name_ = "ofx2"},
+    {.name_ = "chorus", .budgetPctX1000_ = kChorusBudgetPctX1000},
     {.name_ = "delay", .budgetPctX1000_ = kDelayBudgetPctX1000},
     {.name_ = "reverb", .budgetPctX1000_ = kReverbBudgetPctX1000},
 };
@@ -163,8 +164,7 @@ bool MixerService::Init(Project *project) {
     master_.SetName("Master");
   }
 
-  master_.ClearPostEffects();
-  master_.AddPostEffect(project->GetCompressorEffect());
+  master_.SetPostEffect(project->GetCompressorEffect());
 
   if (out_) {
     result = out_->Init();
@@ -194,11 +194,11 @@ bool MixerService::Init(Project *project) {
 };
 
 void MixerService::Close() {
+  master_.SetPostEffect(nullptr);
   if (out_) {
     out_->RemoveObserver(*MidiService::GetInstance());
     out_->Close();
     out_->ClearModules();
-    master_.ClearPostEffects();
     master_.ClearModules();
   }
   lineInMixer_.SetGain(kAudioSampleZero);
@@ -445,8 +445,7 @@ void MixerService::setRenderingMode(MixerServiceMode mode) {
       bus_[i].EnableRendering(true);
     };
     for (int i = 0; i < OUTPUT_EFFECT_COUNT; ++i) {
-      if (i != kOutputEffectSlot2Index && i != kOutputEffectDelayIndex &&
-          i != kOutputEffectReverbIndex) {
+      if (!IsOutputEffectSlotActive(i)) {
         continue;
       }
       bus_[OUTPUT_EFFECT_BUS_BASE + i].SetRenderGain(kAudioSampleOne);
@@ -518,8 +517,7 @@ bool MixerService::configureRenderPaths() {
     bus_[i].SetFileRenderer(path);
   }
   for (int i = 0; i < OUTPUT_EFFECT_COUNT; ++i) {
-    if (i != kOutputEffectSlot2Index && i != kOutputEffectDelayIndex &&
-        i != kOutputEffectReverbIndex) {
+    if (!IsOutputEffectSlotActive(i)) {
       continue;
     }
     npf_snprintf(path, sizeof(path), "/renders/%s-%s.wav", projectname,

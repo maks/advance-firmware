@@ -36,12 +36,6 @@ public:
   bool IsBypassed() const { return bypassed_; }
   float GetGainReductionDb() const { return envGainReductionDb_; }
 
-  int GetThreshold() const { return threshold_.GetInt(); }
-  int GetRatio() const { return ratio_.GetInt(); }
-  int GetAttack() const { return attack_.GetInt(); }
-  int GetRelease() const { return release_.GetInt(); }
-  int GetMakeup() const { return makeup_.GetInt(); }
-
 private:
   static constexpr size_t VariableCount = 5;
 
@@ -57,9 +51,11 @@ private:
 
   float thresholdDb_ = -12.0f;
   float ratioSlope_ = 0.0f; // 1.0 - (1.0 / ratio)
+  float kneeCoeff_ = 0.0f;  // -ratioSlope_ / (2.0 * kneeWidth)
+  float kneeStartLinear_ = 0.0f;
   float attackCoeff_ = 0.0f;
   float releaseCoeff_ = 0.0f;
-  float makeupDb_ = 0.0f;
+  float makeupGain_ = 1.0f;
   float envGainReductionDb_ = 0.0f;
   bool bypassed_ = true;
 };

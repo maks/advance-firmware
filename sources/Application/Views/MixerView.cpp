@@ -46,7 +46,7 @@ constexpr int MixerLineInVuRows = 4;
 constexpr int MixerLineInVuBaseY = MixerFieldBaseY + MixerVuMeterHeight;
 constexpr int MixerLineInValueY = MixerLineInVuBaseY + 1;
 // Keep FX1 available in the model while hiding its Mixer row.
-constexpr int MixerFirstVisibleEffectIndex = kOutputEffectSlot2Index;
+constexpr int MixerFirstVisibleEffectIndex = kOutputEffectChorusFlangerIndex;
 constexpr int MixerVisibleEffectCount =
     OUTPUT_EFFECT_COUNT - MixerFirstVisibleEffectIndex;
 constexpr int MixerEffectRowEnd = MixerFirstEffectRow + MixerVisibleEffectCount;
@@ -172,7 +172,7 @@ void MixerView::OnFocus() {
       selectedRow_ < MixerEffectRowEnd) {
     const int effectIndex =
         std::clamp(ClampOutputEffectSlotIndex(viewData_->currentFXSlot_),
-                   kOutputEffectSlot2Index, kOutputEffectReverbIndex);
+                   kOutputEffectChorusFlangerIndex, kOutputEffectReverbIndex);
     selectedRow_ =
         MixerFirstEffectRow + effectIndex - MixerFirstVisibleEffectIndex;
   }
