@@ -165,7 +165,6 @@ bool MixerService::Init(Project *project) {
 
   master_.ClearPostEffects();
   master_.AddPostEffect(project->GetCompressorEffect());
-  master_.AddPostEffect(project->GetChorusFlangerEffect());
 
   if (out_) {
     result = out_->Init();
@@ -282,9 +281,6 @@ void MixerService::ClearOutputEffectTailsLocked() {
   }
   if (project_ && project_->GetCompressorEffect()) {
     project_->GetCompressorEffect()->Reset();
-  }
-  if (project_ && project_->GetChorusFlangerEffect()) {
-    project_->GetChorusFlangerEffect()->Reset();
   }
 }
 
@@ -449,7 +445,8 @@ void MixerService::setRenderingMode(MixerServiceMode mode) {
       bus_[i].EnableRendering(true);
     };
     for (int i = 0; i < OUTPUT_EFFECT_COUNT; ++i) {
-      if (i != kOutputEffectDelayIndex && i != kOutputEffectReverbIndex) {
+      if (i != kOutputEffectSlot2Index && i != kOutputEffectDelayIndex &&
+          i != kOutputEffectReverbIndex) {
         continue;
       }
       bus_[OUTPUT_EFFECT_BUS_BASE + i].SetRenderGain(kAudioSampleOne);
@@ -521,7 +518,8 @@ bool MixerService::configureRenderPaths() {
     bus_[i].SetFileRenderer(path);
   }
   for (int i = 0; i < OUTPUT_EFFECT_COUNT; ++i) {
-    if (i != kOutputEffectDelayIndex && i != kOutputEffectReverbIndex) {
+    if (i != kOutputEffectSlot2Index && i != kOutputEffectDelayIndex &&
+        i != kOutputEffectReverbIndex) {
       continue;
     }
     npf_snprintf(path, sizeof(path), "/renders/%s-%s.wav", projectname,

@@ -26,22 +26,7 @@ void FillImpulse(std::vector<AudioSample> &buf, AudioSample value) {
 
 } // namespace
 
-TEST_CASE("ChorusFlangerOutputEffect defaults to transparent bypass") {
-  ChorusFlangerOutputEffect fx;
-  fx.Reset();
-  fx.PrepareRender();
-  CHECK(fx.IsBypassed());
-
-  std::vector<AudioSample> input(kBlockFrames * 2, 0.25f);
-  std::vector<AudioSample> output(kBlockFrames * 2, 0.0f);
-  fx.Render(input.data(), output.data(), kBlockFrames);
-
-  for (size_t i = 0; i < output.size(); ++i) {
-    CHECK(output[i] == doctest::Approx(0.25f));
-  }
-}
-
-TEST_CASE("ChorusFlangerOutputEffect produces delayed stereo output in chorus mode") {
+TEST_CASE("ChorusFlangerOutputEffect returns wet-only delayed stereo output") {
   ChorusFlangerOutputEffect fx;
   fx.Reset();
   fx.FindVariable(FourCC::VarChorusFlangerMode)
@@ -49,26 +34,30 @@ TEST_CASE("ChorusFlangerOutputEffect produces delayed stereo output in chorus mo
   fx.FindVariable(FourCC::VarChorusFlangerRate)->SetInt(0x80);
   fx.FindVariable(FourCC::VarChorusFlangerDepth)->SetInt(0x80);
   fx.FindVariable(FourCC::VarChorusFlangerFeedback)->SetInt(0x00);
-  fx.FindVariable(FourCC::VarChorusFlangerMix)->SetInt(0xFF); // 100% wet
   fx.PrepareRender();
-  CHECK_FALSE(fx.IsBypassed());
   CHECK(fx.GetTailFrameCount() > 0);
 
-  std::vector<AudioSample> buffer(kBlockFrames * 2);
+  std::vector<AudioSample> input(kBlockFrames * 2);
+  std::vector<AudioSample> output(kBlockFrames * 2, 0.0f);
   bool foundWetL = false;
   bool foundWetR = false;
   for (int block = 0; block < 8; ++block) {
     if (block == 0) {
-      FillImpulse(buffer, 0.75f);
+      FillImpulse(input, 0.75f);
     } else {
-      std::fill(buffer.begin(), buffer.end(), 0.0f);
+      std::fill(input.begin(), input.end(), 0.0f);
     }
-    fx.Render(buffer.data(), buffer.data(), kBlockFrames);
+    fx.Render(input.data(), output.data(), kBlockFrames);
+    if (block == 0) {
+      // Wet-only: immediate impulse frame should NOT pass dry through.
+      CHECK(output[0] == doctest::Approx(0.0f));
+      CHECK(output[1] == doctest::Approx(0.0f));
+    }
     for (int i = 0; i < kBlockFrames; ++i) {
-      if (std::fabs(buffer[i * 2]) > 0.05f) {
+      if (std::fabs(output[i * 2]) > 0.05f) {
         foundWetL = true;
       }
-      if (std::fabs(buffer[i * 2 + 1]) > 0.05f) {
+      if (std::fabs(output[i * 2 + 1]) > 0.05f) {
         foundWetR = true;
       }
     }
@@ -86,7 +75,6 @@ TEST_CASE("ChorusFlangerOutputEffect flanger mode repeats with feedback") {
   fx.FindVariable(FourCC::VarChorusFlangerRate)->SetInt(0x40);
   fx.FindVariable(FourCC::VarChorusFlangerDepth)->SetInt(0x40);
   fx.FindVariable(FourCC::VarChorusFlangerFeedback)->SetInt(0xC0);
-  fx.FindVariable(FourCC::VarChorusFlangerMix)->SetInt(0xFF);
   fx.PrepareRender();
 
   std::vector<AudioSample> buffer(kBlockFrames * 2);
@@ -105,21 +93,27 @@ TEST_CASE("ChorusFlangerOutputEffect flanger mode repeats with feedback") {
     }
   }
 
-  // With high feedback, the impulse should repeat multiple times.
   CHECK(wetPeakCount >= 2);
 }
 
-TEST_CASE("Project owns and resets master chorus/flanger parameters") {
-  Project project("chfl-reset");
-  OutputEffect *fx = project.GetChorusFlangerEffect();
-  REQUIRE(fx != nullptr);
+TEST_CASE("Project mounts chorus/flanger in FX2 with per-channel sends") {
+  Project project("chfl-fx2-sends");
+  OutputEffect *fx2 = project.GetOutputEffect(kOutputEffectSlot2Index);
+  REQUIRE(fx2 != nullptr);
+  CHECK(fx2 == project.GetChorusFlangerEffect());
 
-  Variable *mix = project.FindVariable(FourCC::VarChorusFlangerMix);
-  REQUIRE(mix != nullptr);
-  CHECK(mix == fx->FindVariable(FourCC::VarChorusFlangerMix));
-  mix->SetInt(0xA0);
-  CHECK(mix->GetInt() == 0xA0);
+  Variable *rate = project.FindVariable(FourCC::VarChorusFlangerRate);
+  REQUIRE(rate != nullptr);
+  CHECK(rate == fx2->FindVariable(FourCC::VarChorusFlangerRate));
+  rate->SetInt(0x90);
 
-  project.Load("chfl-reset");
-  CHECK(mix->GetInt() == ChorusFlangerOutputEffect::DefaultMix);
+  Variable *ch1Send = project.FindVariable(FourCC::VarChannel1FX2Send);
+  REQUIRE(ch1Send != nullptr);
+  ch1Send->SetInt(0x80, true);
+  CHECK(project.GetChannelFXSend(0, kOutputEffectSlot2Index) == 0x80);
+  CHECK(project.IsMixRoutingDirty());
+
+  project.Load("chfl-fx2-sends");
+  CHECK(rate->GetInt() == ChorusFlangerOutputEffect::DefaultRate);
+  CHECK(project.GetChannelFXSend(0, kOutputEffectSlot2Index) == 0);
 }

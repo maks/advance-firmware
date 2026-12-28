@@ -90,11 +90,10 @@ private:
 
   InstrumentBank instrumentBank_;
   NoneOutputEffect fx1Effect_;
-  NoneOutputEffect fx2Effect_;
+  ChorusFlangerOutputEffect chorusFlangerEffect_;
   DelayOutputEffect delayEffect_;
   DattorroReverbOutputEffect reverbEffect_;
   CompressorOutputEffect compressorEffect_;
-  ChorusFlangerOutputEffect chorusFlangerEffect_;
   OutputEffect *outputEffects_[OUTPUT_EFFECT_COUNT];
   int tempoNudge_;
   unsigned long lastTap_[MAX_TAP];

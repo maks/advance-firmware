@@ -41,12 +41,12 @@ constexpr int MixerFirstEffectRow = 1;
 // The live line input sits below the sends and only ever occupies the channel
 // 01 column. Its meter grows upwards from one row under the channel meters, and
 // the level value goes underneath it, on the last row of the body.
-constexpr int MixerLineInRow = 3;
-constexpr int MixerLineInVuRows = 5;
+constexpr int MixerLineInRow = 4;
+constexpr int MixerLineInVuRows = 4;
 constexpr int MixerLineInVuBaseY = MixerFieldBaseY + MixerVuMeterHeight;
 constexpr int MixerLineInValueY = MixerLineInVuBaseY + 1;
-// Keep FX1 and FX2 available in the model while hiding their Mixer rows.
-constexpr int MixerFirstVisibleEffectIndex = kOutputEffectDelayIndex;
+// Keep FX1 available in the model while hiding its Mixer row.
+constexpr int MixerFirstVisibleEffectIndex = kOutputEffectSlot2Index;
 constexpr int MixerVisibleEffectCount =
     OUTPUT_EFFECT_COUNT - MixerFirstVisibleEffectIndex;
 constexpr int MixerEffectRowEnd = MixerFirstEffectRow + MixerVisibleEffectCount;
@@ -172,7 +172,7 @@ void MixerView::OnFocus() {
       selectedRow_ < MixerEffectRowEnd) {
     const int effectIndex =
         std::clamp(ClampOutputEffectSlotIndex(viewData_->currentFXSlot_),
-                   kOutputEffectDelayIndex, kOutputEffectReverbIndex);
+                   kOutputEffectSlot2Index, kOutputEffectReverbIndex);
     selectedRow_ =
         MixerFirstEffectRow + effectIndex - MixerFirstVisibleEffectIndex;
   }

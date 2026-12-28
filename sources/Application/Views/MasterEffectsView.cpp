@@ -128,7 +128,8 @@ void MasterEffectsView::initFields() {
   OutputEffect *reverb = project->GetOutputEffect(kOutputEffectReverbIndex);
   OutputEffect *delay = project->GetOutputEffect(kOutputEffectDelayIndex);
   OutputEffect *compressor = project->GetCompressorEffect();
-  OutputEffect *chorusFlanger = project->GetChorusFlangerEffect();
+  OutputEffect *chorusFlanger =
+      project->GetOutputEffect(kOutputEffectSlot2Index);
   NAssert(reverb != nullptr);
   NAssert(delay != nullptr);
   NAssert(compressor != nullptr);
@@ -282,6 +283,8 @@ void MasterEffectsView::fillCompressorFields(OutputEffect &effect) {
 }
 
 void MasterEffectsView::fillChorusFlangerFields(OutputEffect &effect) {
+  Project &project = *viewData_->project_;
+
   Variable *mode = effect.FindVariable(FourCC::VarChorusFlangerMode);
   NAssert(mode != nullptr);
   chorusFlangerParameterFields_.emplace_back(
@@ -313,12 +316,20 @@ void MasterEffectsView::fillChorusFlangerFields(OutputEffect &effect) {
       ChorusFlangerOutputEffect::MaximumParameterValue, 1, 0x10);
   fieldList_.push_back(&chorusFlangerParameterFields_.back());
 
-  Variable *mix = effect.FindVariable(FourCC::VarChorusFlangerMix);
-  NAssert(mix != nullptr);
+  Variable *delaySend = project.FindVariable(GetOutputEffectRouteVariableId(
+      kOutputEffectSlot2Index, kOutputEffectDelayIndex));
+  NAssert(delaySend != nullptr);
   chorusFlangerParameterFields_.emplace_back(
-      GUIPoint(ReverbColumnX, LowerParameterBaseY + 4), *mix,
-      "Mix:        %2.2X", ChorusFlangerOutputEffect::MinimumParameterValue,
-      ChorusFlangerOutputEffect::MaximumParameterValue, 1, 0x10);
+      GUIPoint(ReverbColumnX, LowerParameterBaseY + 4), *delaySend,
+      "DLY send:   %2.2X", 0, OutputEffectSendMaximum, 1, 0x10);
+  fieldList_.push_back(&chorusFlangerParameterFields_.back());
+
+  Variable *reverbSend = project.FindVariable(GetOutputEffectRouteVariableId(
+      kOutputEffectSlot2Index, kOutputEffectReverbIndex));
+  NAssert(reverbSend != nullptr);
+  chorusFlangerParameterFields_.emplace_back(
+      GUIPoint(ReverbColumnX, LowerParameterBaseY + 5), *reverbSend,
+      "RVB send:   %2.2X", 0, OutputEffectSendMaximum, 1, 0x10);
   fieldList_.push_back(&chorusFlangerParameterFields_.back());
 }
 

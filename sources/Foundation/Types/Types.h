@@ -480,7 +480,6 @@ struct FourCC {
     VarChorusFlangerRate,
     VarChorusFlangerDepth,
     VarChorusFlangerFeedback,
-    VarChorusFlangerMix,
   };
   ETL_DECLARE_ENUM_TYPE(FourCC, uint16_t)
   // Not all enums need reflection. Only cases where we need reflection is the
@@ -692,7 +691,6 @@ struct FourCC {
   ETL_ENUM_TYPE(VarChorusFlangerRate, "chflrate")
   ETL_ENUM_TYPE(VarChorusFlangerDepth, "chfldepth")
   ETL_ENUM_TYPE(VarChorusFlangerFeedback, "chflfb")
-  ETL_ENUM_TYPE(VarChorusFlangerMix, "chflmix")
 
   ETL_ENUM_TYPE(ActionEdit, "edit")
   ETL_ENUM_TYPE(ActionExport, "export")

@@ -42,7 +42,7 @@ private:
   static constexpr size_t DelayParameterFieldCount = 3;
   static constexpr size_t ReverbParameterFieldCount = 7;
   static constexpr size_t CompressorParameterFieldCount = 5;
-  static constexpr size_t ChorusFlangerParameterFieldCount = 5;
+  static constexpr size_t ChorusFlangerParameterFieldCount = 6;
 
   void initFields();
   void fillReverbFields(OutputEffect &effect);

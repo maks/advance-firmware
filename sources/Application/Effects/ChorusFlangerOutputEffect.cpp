@@ -23,6 +23,7 @@ constexpr float kHalfPi = 1.57079632679489661923f;
 
 constexpr float kMinRateHz = 0.05f;
 constexpr float kMaxRateHz = 5.0f;
+constexpr float kFeedbackTailThreshold = 0.001f;
 
 // Chorus: lush modulated delay around 15 ms with up to +-10 ms swing.
 constexpr float kChorusBaseDelayMs = 15.0f;
@@ -72,31 +73,24 @@ ChorusFlangerOutputEffect::ChorusFlangerOutputEffect()
       mode_(FourCC::VarChorusFlangerMode, kModeNames, ModeCount, DefaultMode),
       rate_(FourCC::VarChorusFlangerRate, DefaultRate),
       depth_(FourCC::VarChorusFlangerDepth, DefaultDepth),
-      feedback_(FourCC::VarChorusFlangerFeedback, DefaultFeedback),
-      mix_(FourCC::VarChorusFlangerMix, DefaultMix) {
+      feedback_(FourCC::VarChorusFlangerFeedback, DefaultFeedback) {
   delayBuffer_ = reinterpret_cast<StereoFrame *>(gChorusFlangerMemory);
 
   variables_.push_back(&mode_);
   variables_.push_back(&rate_);
   variables_.push_back(&depth_);
   variables_.push_back(&feedback_);
-  variables_.push_back(&mix_);
 
   ObserveParameter(mode_);
   ObserveParameter(rate_);
   ObserveParameter(depth_);
   ObserveParameter(feedback_);
-  ObserveParameter(mix_);
 
   ApplyParameters();
   Reset();
 }
 
 void ChorusFlangerOutputEffect::ApplyParameters() {
-  const int rawMix = ClampParam(mix_.GetInt());
-  mixWet_ = NormalizeParam(rawMix);
-  bypassed_ = (rawMix == 0);
-
   const float normRate = NormalizeParam(rate_.GetInt());
   const float rateHz = kMinRateHz * std::pow(kMaxRateHz / kMinRateHz, normRate);
   lfoPhaseInc_ = (kTwoPi * rateHz) / static_cast<float>(kAudioSampleRateHz);
@@ -114,6 +108,16 @@ void ChorusFlangerOutputEffect::ApplyParameters() {
     depthFrames_ = MsToFrames(kChorusMaxDepthMs) * normDepth;
     feedbackGain_ = kChorusMaxFeedback * normFeedback;
   }
+
+  feedbackTailRepeatCount_ = 1;
+  if (feedbackGain_ > 0.0f) {
+    float level = feedbackGain_;
+    while (level >= kFeedbackTailThreshold &&
+           feedbackTailRepeatCount_ < 128) {
+      ++feedbackTailRepeatCount_;
+      level *= feedbackGain_;
+    }
+  }
 }
 
 void ChorusFlangerOutputEffect::Reset() {
@@ -125,10 +129,9 @@ void ChorusFlangerOutputEffect::Reset() {
 }
 
 int32_t ChorusFlangerOutputEffect::GetTailFrameCount() const {
-  if (bypassed_) {
-    return 0;
-  }
-  return static_cast<int32_t>(baseDelayFrames_ + depthFrames_);
+  const uint32_t maxDelayFrames =
+      static_cast<uint32_t>(std::ceil(baseDelayFrames_ + depthFrames_)) + 2U;
+  return static_cast<int32_t>(maxDelayFrames * feedbackTailRepeatCount_);
 }
 
 PICOTRACKER_FAST_CODE("chorus_flanger_output_effect_render")
@@ -144,21 +147,11 @@ void ChorusFlangerOutputEffect::Render(const AudioSample *input,
     return;
   }
 
-  if (bypassed_) {
-    if (output != input) {
-      memcpy(output, input,
-             static_cast<size_t>(samplecount) * 2U * sizeof(AudioSample));
-    }
-    return;
-  }
-
   float phase = lfoPhase_;
   const float phaseInc = lfoPhaseInc_;
   const float baseDelay = baseDelayFrames_;
   const float depth = depthFrames_;
   const float feedback = feedbackGain_;
-  const float wet = mixWet_;
-  const float dry = 1.0f - wet;
   const float maxDelay = static_cast<float>(kBufferFrameCount - 2U);
   uint32_t writeIdx = writeFrame_;
 
@@ -206,8 +199,9 @@ void ChorusFlangerOutputEffect::Render(const AudioSample *input,
     };
     writeIdx = (writeIdx + 1U) & kBufferMask;
 
-    output[sampleIdx] = inL * dry + delayedL * wet;
-    output[sampleIdx + 1] = inR * dry + delayedR * wet;
+    // Wet-only return: dry signal stays on the channel bus.
+    output[sampleIdx] = delayedL;
+    output[sampleIdx + 1] = delayedR;
   }
 
   lfoPhase_ = phase;

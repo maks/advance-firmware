@@ -14,9 +14,9 @@
 
 #include <cstdint>
 
-// Stereo modulated-delay master chorus / flanger effect with quadrature LFO,
-// linear interpolation, mode-scaled feedback, and dry/wet mix.
-// Transparent (bypassed) when Mix is 0.
+// Stereo modulated-delay send/return chorus / flanger effect with quadrature
+// LFO, linear interpolation, and mode-scaled feedback. Outputs wet signal only
+// so per-channel send levels control the dry/wet balance in the Mixer.
 class ChorusFlangerOutputEffect final : public OutputEffect {
 public:
   enum Mode : int {
@@ -32,7 +32,6 @@ public:
   static constexpr int DefaultRate = 0x30;     // ~ 0.25 Hz
   static constexpr int DefaultDepth = 0x60;    // moderate depth
   static constexpr int DefaultFeedback = 0x00; // no feedback
-  static constexpr int DefaultMix = 0x00;      // 100% dry (bypassed)
 
   static constexpr uint32_t kBufferFrameCount = 2048; // ~46.4 ms @ 44.1 kHz
   static constexpr uint32_t kBufferMask = kBufferFrameCount - 1;
@@ -46,12 +45,10 @@ public:
   void Render(const AudioSample *input, AudioSample *output,
               int samplecount) override;
 
-  bool IsBypassed() const { return bypassed_; }
   int GetMode() const { return mode_.GetInt(); }
   int GetRate() const { return rate_.GetInt(); }
   int GetDepth() const { return depth_.GetInt(); }
   int GetFeedback() const { return feedback_.GetInt(); }
-  int GetMix() const { return mix_.GetInt(); }
 
 private:
   struct StereoFrame {
@@ -59,7 +56,7 @@ private:
     AudioSample right_;
   };
 
-  static constexpr size_t VariableCount = 5;
+  static constexpr size_t VariableCount = 4;
 
   etl::ivector<Variable *> *Variables() override { return &variables_; }
   void ApplyParameters() override;
@@ -69,7 +66,6 @@ private:
   WatchedVariable rate_;
   WatchedVariable depth_;
   WatchedVariable feedback_;
-  WatchedVariable mix_;
 
   StereoFrame *delayBuffer_ = nullptr;
   uint32_t writeFrame_ = 0;
@@ -78,8 +74,7 @@ private:
   float baseDelayFrames_ = 0.0f;
   float depthFrames_ = 0.0f;
   float feedbackGain_ = 0.0f;
-  float mixWet_ = 0.0f;
-  bool bypassed_ = true;
+  uint16_t feedbackTailRepeatCount_ = 1;
 };
 
 static_assert((ChorusFlangerOutputEffect::kBufferFrameCount &

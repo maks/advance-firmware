@@ -17,7 +17,7 @@ inline constexpr const char *GetOutputEffectShortNameForSlot(int slot) {
   case kOutputEffectSlot1Index:
     return "FX1";
   case kOutputEffectSlot2Index:
-    return "FX2";
+    return "C/F";
   case kOutputEffectDelayIndex:
     return "DLY";
   case kOutputEffectReverbIndex:
@@ -32,7 +32,7 @@ inline constexpr const char *GetOutputEffectDisplayNameForSlot(int slot) {
   case kOutputEffectSlot1Index:
     return "FX1";
   case kOutputEffectSlot2Index:
-    return "FX2";
+    return "CHORUS/FLANGE";
   case kOutputEffectDelayIndex:
     return "DELAY";
   case kOutputEffectReverbIndex:
@@ -47,7 +47,7 @@ inline constexpr const char *GetOutputEffectFileStemForSlot(int slot) {
   case kOutputEffectSlot1Index:
     return "fx1";
   case kOutputEffectSlot2Index:
-    return "fx2";
+    return "chorus";
   case kOutputEffectDelayIndex:
     return "delay";
   case kOutputEffectReverbIndex:
