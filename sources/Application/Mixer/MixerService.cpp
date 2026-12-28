@@ -165,6 +165,7 @@ bool MixerService::Init(Project *project) {
 
   master_.ClearPostEffects();
   master_.AddPostEffect(project->GetCompressorEffect());
+  master_.AddPostEffect(project->GetChorusFlangerEffect());
 
   if (out_) {
     result = out_->Init();
@@ -281,6 +282,9 @@ void MixerService::ClearOutputEffectTailsLocked() {
   }
   if (project_ && project_->GetCompressorEffect()) {
     project_->GetCompressorEffect()->Reset();
+  }
+  if (project_ && project_->GetChorusFlangerEffect()) {
+    project_->GetChorusFlangerEffect()->Reset();
   }
 }
 

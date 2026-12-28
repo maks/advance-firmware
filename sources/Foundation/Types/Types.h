@@ -475,6 +475,12 @@ struct FourCC {
     VarCompressorAttack,
     VarCompressorRelease,
     VarCompressorMakeup,
+    // Keep new persisted IDs at the end so existing numeric IDs do not move.
+    VarChorusFlangerMode,
+    VarChorusFlangerRate,
+    VarChorusFlangerDepth,
+    VarChorusFlangerFeedback,
+    VarChorusFlangerMix,
   };
   ETL_DECLARE_ENUM_TYPE(FourCC, uint16_t)
   // Not all enums need reflection. Only cases where we need reflection is the
@@ -682,6 +688,11 @@ struct FourCC {
   ETL_ENUM_TYPE(VarCompressorAttack, "compattack")
   ETL_ENUM_TYPE(VarCompressorRelease, "comprelease")
   ETL_ENUM_TYPE(VarCompressorMakeup, "compmakeup")
+  ETL_ENUM_TYPE(VarChorusFlangerMode, "chflmode")
+  ETL_ENUM_TYPE(VarChorusFlangerRate, "chflrate")
+  ETL_ENUM_TYPE(VarChorusFlangerDepth, "chfldepth")
+  ETL_ENUM_TYPE(VarChorusFlangerFeedback, "chflfb")
+  ETL_ENUM_TYPE(VarChorusFlangerMix, "chflmix")
 
   ETL_ENUM_TYPE(ActionEdit, "edit")
   ETL_ENUM_TYPE(ActionExport, "export")

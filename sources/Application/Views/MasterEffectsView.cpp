@@ -12,6 +12,7 @@
  */
 
 #include "MasterEffectsView.h"
+#include "Application/Effects/ChorusFlangerOutputEffect.h"
 #include "Application/Effects/CompressorOutputEffect.h"
 #include "Application/Effects/DattorroReverbOutputEffect.h"
 #include "Application/Effects/DelayOutputEffect.h"
@@ -45,6 +46,7 @@ void MasterEffectsView::Reset() {
   delayParameterFields_.clear();
   reverbParameterFields_.clear();
   compressorParameterFields_.clear();
+  chorusFlangerParameterFields_.clear();
   initFields();
 }
 
@@ -121,24 +123,30 @@ void MasterEffectsView::initFields() {
   delayParameterFields_.clear();
   reverbParameterFields_.clear();
   compressorParameterFields_.clear();
+  chorusFlangerParameterFields_.clear();
 
   OutputEffect *reverb = project->GetOutputEffect(kOutputEffectReverbIndex);
   OutputEffect *delay = project->GetOutputEffect(kOutputEffectDelayIndex);
   OutputEffect *compressor = project->GetCompressorEffect();
+  OutputEffect *chorusFlanger = project->GetChorusFlangerEffect();
   NAssert(reverb != nullptr);
   NAssert(delay != nullptr);
   NAssert(compressor != nullptr);
-  if (!reverb || !delay || !compressor) {
+  NAssert(chorusFlanger != nullptr);
+  if (!reverb || !delay || !compressor || !chorusFlanger) {
     return;
   }
 
   fillDelayFields(*delay);
   fillReverbFields(*reverb);
   fillCompressorFields(*compressor);
+  fillChorusFlangerFields(*chorusFlanger);
 
   NAssert(delayParameterFields_.size() == DelayParameterFieldCount);
   NAssert(reverbParameterFields_.size() == ReverbParameterFieldCount);
   NAssert(compressorParameterFields_.size() == CompressorParameterFieldCount);
+  NAssert(chorusFlangerParameterFields_.size() ==
+          ChorusFlangerParameterFieldCount);
   if (!delayParameterFields_.empty()) {
     SetFocus(&delayParameterFields_.front());
   }
@@ -273,6 +281,47 @@ void MasterEffectsView::fillCompressorFields(OutputEffect &effect) {
   fieldList_.push_back(&compressorParameterFields_.back());
 }
 
+void MasterEffectsView::fillChorusFlangerFields(OutputEffect &effect) {
+  Variable *mode = effect.FindVariable(FourCC::VarChorusFlangerMode);
+  NAssert(mode != nullptr);
+  chorusFlangerParameterFields_.emplace_back(
+      GUIPoint(ReverbColumnX, LowerParameterBaseY), *mode, "Mode:       %s",
+      0, ChorusFlangerOutputEffect::ModeCount - 1, 1, 1);
+  fieldList_.push_back(&chorusFlangerParameterFields_.back());
+
+  Variable *rate = effect.FindVariable(FourCC::VarChorusFlangerRate);
+  NAssert(rate != nullptr);
+  chorusFlangerParameterFields_.emplace_back(
+      GUIPoint(ReverbColumnX, LowerParameterBaseY + 1), *rate,
+      "Rate:       %2.2X", ChorusFlangerOutputEffect::MinimumParameterValue,
+      ChorusFlangerOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&chorusFlangerParameterFields_.back());
+
+  Variable *depth = effect.FindVariable(FourCC::VarChorusFlangerDepth);
+  NAssert(depth != nullptr);
+  chorusFlangerParameterFields_.emplace_back(
+      GUIPoint(ReverbColumnX, LowerParameterBaseY + 2), *depth,
+      "Depth:      %2.2X", ChorusFlangerOutputEffect::MinimumParameterValue,
+      ChorusFlangerOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&chorusFlangerParameterFields_.back());
+
+  Variable *feedback = effect.FindVariable(FourCC::VarChorusFlangerFeedback);
+  NAssert(feedback != nullptr);
+  chorusFlangerParameterFields_.emplace_back(
+      GUIPoint(ReverbColumnX, LowerParameterBaseY + 3), *feedback,
+      "Feedback:   %2.2X", ChorusFlangerOutputEffect::MinimumParameterValue,
+      ChorusFlangerOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&chorusFlangerParameterFields_.back());
+
+  Variable *mix = effect.FindVariable(FourCC::VarChorusFlangerMix);
+  NAssert(mix != nullptr);
+  chorusFlangerParameterFields_.emplace_back(
+      GUIPoint(ReverbColumnX, LowerParameterBaseY + 4), *mix,
+      "Mix:        %2.2X", ChorusFlangerOutputEffect::MinimumParameterValue,
+      ChorusFlangerOutputEffect::MaximumParameterValue, 1, 0x10);
+  fieldList_.push_back(&chorusFlangerParameterFields_.back());
+}
+
 void MasterEffectsView::drawEffectHeaders() {
   GUITextProperties properties;
   SetColor(CD_HILITE2);
@@ -282,6 +331,8 @@ void MasterEffectsView::drawEffectHeaders() {
                    properties);
   DrawRegionString(TEXT_REGION_BODY, DelayColumnX, LowerEffectHeaderY, "Comp",
                    properties);
+  DrawRegionString(TEXT_REGION_BODY, ReverbColumnX, LowerEffectHeaderY,
+                   "Chorus/Flg", properties);
 }
 
 void MasterEffectsView::togglePlay() {

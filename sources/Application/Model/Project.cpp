@@ -230,6 +230,9 @@ Project::Project(const char *name)
   for (Variable *parameter : compressorEffect_.GetVariables()) {
     this->variables_.insert(variables_.end(), parameter);
   }
+  for (Variable *parameter : chorusFlangerEffect_.GetVariables()) {
+    this->variables_.insert(variables_.end(), parameter);
+  }
 
   WatchedVariable *mixRoutingVars[] = {
       &masterVolume_,
@@ -324,6 +327,8 @@ void Project::Load(const char *name) {
   reverbEffect_.Reset();
   compressorEffect_.ResetParameters();
   compressorEffect_.Reset();
+  chorusFlangerEffect_.ResetParameters();
+  chorusFlangerEffect_.Reset();
   Groove::GetInstance()->Clear();
 
   tempo_.Reset();

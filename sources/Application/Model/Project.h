@@ -14,6 +14,7 @@
 #ifndef _PROJECT_H_
 #define _PROJECT_H_
 
+#include "Application/Effects/ChorusFlangerOutputEffect.h"
 #include "Application/Effects/CompressorOutputEffect.h"
 #include "Application/Effects/DattorroReverbOutputEffect.h"
 #include "Application/Effects/DelayOutputEffect.h"
@@ -55,6 +56,10 @@ public:
   const OutputEffect *GetOutputEffect(int fx) const;
   OutputEffect *GetCompressorEffect() { return &compressorEffect_; }
   const OutputEffect *GetCompressorEffect() const { return &compressorEffect_; }
+  OutputEffect *GetChorusFlangerEffect() { return &chorusFlangerEffect_; }
+  const OutputEffect *GetChorusFlangerEffect() const {
+    return &chorusFlangerEffect_;
+  }
   bool IsMixRoutingDirty() const;
   void ClearMixRoutingDirty();
   bool Wrap();
@@ -89,6 +94,7 @@ private:
   DelayOutputEffect delayEffect_;
   DattorroReverbOutputEffect reverbEffect_;
   CompressorOutputEffect compressorEffect_;
+  ChorusFlangerOutputEffect chorusFlangerEffect_;
   OutputEffect *outputEffects_[OUTPUT_EFFECT_COUNT];
   int tempoNudge_;
   unsigned long lastTap_[MAX_TAP];
