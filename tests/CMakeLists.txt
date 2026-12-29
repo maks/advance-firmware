@@ -77,6 +77,7 @@ add_executable(picoTracker_tests
   i2c_recovery_tests.cpp
   command_list_tests.cpp
   command_help_state_tests.cpp
+  vu_meter_state_tests.cpp
   instrument_pool_tests.cpp
   output_effect_slot_tests.cpp
   play_button_behavior_tests.cpp

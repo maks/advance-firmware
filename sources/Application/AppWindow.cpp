@@ -725,6 +725,11 @@ bool AppWindow::ConfigureTextRegions(const TextRegion *regions, uint8_t count) {
   Clear(true);
   DiscardOverlays();
   GUIWindow::Clear(backgroundColor_, true);
+  // Clear(true) may have targeted an overlay. The subsequent base clear still
+  // invalidates the incoming view's meter coordinates.
+  if (_currentView) {
+    _currentView->InvalidateVUMeters();
+  }
   return true;
 }
 
@@ -779,6 +784,9 @@ void AppWindow::Clear(bool all) {
     memset(_preScreen, ' ', display_text_layout()->cells);
     memset(_preScreenProp, 0, display_text_layout()->cells);
   };
+  if (_currentView) {
+    _currentView->InvalidateVUMeters();
+  }
 };
 
 void AppWindow::StyleRegionTextRect(uint8_t region, const GUIRect &rect,

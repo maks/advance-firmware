@@ -53,12 +53,6 @@ constexpr int MixerEffectRowEnd = MixerFirstEffectRow + MixerVisibleEffectCount;
 
 int GetMixerStripX(int strip) { return MixerStripX + strip * MixerStripStride; }
 
-int32_t ScaleVuBarsForHeight(int32_t bars, int meterHeight) {
-  const int32_t localMeterMax = meterHeight * 10 - 1;
-  return std::min<int32_t>((bars * localMeterMax) / VU_METER_MAX,
-                           localMeterMax);
-}
-
 FourCC GetChannelVolumeFourCC(int channel) {
   static const FourCC ids[] = {
       FourCC::VarChannel1Volume, FourCC::VarChannel2Volume,
@@ -564,37 +558,17 @@ void MixerView::AnimationUpdate() {
 void MixerView::drawChannelVUMeters(
     etl::array<stereosample, SONG_CHANNEL_COUNT> *levels, Player *player,
     GUITextProperties props, bool forceRedraw) {
-  constexpr int displayChannelCount = SONG_CHANNEL_COUNT;
-  if (!forceRedraw) {
-    bool anyChanges = false;
-    for (int i = 0; i < displayChannelCount; i++) {
-      int32_t leftBars = 0;
-      int32_t rightBars = 0;
-      if (!player->IsChannelMuted(i)) {
-        amplitudeToBars(levels->at(i), &leftBars, &rightBars);
-        leftBars = ScaleVuBarsForHeight(leftBars, MixerVuMeterHeight);
-        rightBars = ScaleVuBarsForHeight(rightBars, MixerVuMeterHeight);
-      }
-      if (leftBars != prevLeftVU_[i + 1] || rightBars != prevRightVU_[i + 1]) {
-        anyChanges = true;
-        break;
-      }
-    }
-    if (!anyChanges) {
-      return;
-    }
-  }
-
+  constexpr int32_t displayChannelCount = SONG_CHANNEL_COUNT;
   GUIPoint pos(MixerStripX, GetAnchor()._y + MixerVuMeterHeight - 1);
-  for (int i = 0; i < displayChannelCount; i++) {
+  for (int32_t i = 0; i < displayChannelCount; ++i) {
     int32_t leftBars = 0;
     int32_t rightBars = 0;
     if (!player->IsChannelMuted(i)) {
       amplitudeToBars(levels->at(i), &leftBars, &rightBars);
     }
 
-    drawVUMeter(leftBars, rightBars, pos, props, i + 1, forceRedraw,
-                MixerVuMeterHeight);
+    drawVUMeter(leftBars, rightBars, pos, props, VU_MASTER_INDEX + 1 + i,
+                forceRedraw, MixerVuMeterHeight);
     pos._x += MixerStripStride;
   }
 }

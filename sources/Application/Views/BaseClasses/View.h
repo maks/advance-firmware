@@ -19,6 +19,8 @@
 #include "Application/Player/Player.h"
 #include "Application/ScreenConstants.h"
 #include "Application/Utils/mathutils.h"
+#include "Application/Views/BaseClasses/VuMeterState.h"
+#include "Externals/etl/include/etl/array.h"
 #include "Externals/etl/include/etl/delegate.h"
 #include "Externals/etl/include/etl/string.h"
 #include "Foundation/Types/Types.h"
@@ -169,6 +171,9 @@ public:
 
   void ForceClear();
 
+  // Called by AppWindow after a base-screen clear, including direct clears.
+  void InvalidateVUMeters();
+
   void ProcessButton(unsigned short mask, unsigned short heldMask,
                      bool pressed);
 
@@ -252,7 +257,7 @@ protected:
                          uint8_t meterHeight = VU_METER_HEIGHT,
                          bool useMeterRegion = true);
   void drawVUMeter(int32_t leftBars, int32_t rightBars, GUIPoint pos,
-                   GUITextProperties props, int vuIndex,
+                   GUITextProperties props, int32_t vuIndex,
                    bool forceRedraw = false,
                    uint8_t meterHeight = VU_METER_HEIGHT,
                    uint8_t region = TEXT_REGION_BODY);
@@ -286,14 +291,11 @@ public: // temp hack for modl windo constructors
   ViewType viewType_;
   bool hasFocus_;
 
-  // Previous VU meter values for optimization. Index 0 is the master meter,
-  // the next SONG_CHANNEL_COUNT are the channels and the last one is the live
-  // line input.
-  static constexpr int VU_MASTER_INDEX = 0;
-  static constexpr int VU_LINE_IN_INDEX = SONG_CHANNEL_COUNT + 1;
-  static constexpr int VU_METER_COUNT = SONG_CHANNEL_COUNT + 2;
-  int32_t prevLeftVU_[VU_METER_COUNT];
-  int32_t prevRightVU_[VU_METER_COUNT];
+  // VU slot indices: master, channels, then the live line input.
+  static constexpr int32_t VU_MASTER_INDEX = 0;
+  static constexpr int32_t VU_LINE_IN_INDEX = SONG_CHANNEL_COUNT + 1;
+  static constexpr int32_t VU_METER_COUNT = SONG_CHANNEL_COUNT + 2;
+  static_assert(VU_METER_COUNT <= 16, "VU repaint mask must fit uint16_t");
 
   // Power button state
   bool playButtonPressed_;
@@ -319,6 +321,8 @@ private:
   static bool initPrivate_;
   ModalView *modalView_;
   ModalViewCallback modalViewCallback_;
+  etl::array<VuMeterViewState, VU_METER_COUNT> vuMeterState_;
+  uint16_t vuMeterRepaintMask_;
 
 protected:
   // 23 max len based on battery & other indicators size
