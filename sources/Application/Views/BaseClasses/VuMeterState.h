@@ -17,9 +17,11 @@
 
 constexpr uint32_t VuPeakHoldFrames = PICO_CLOCK_HZ;
 constexpr int32_t VuPeakFallStep = 3;
-constexpr int32_t VuPeakMarkerLevel = 3;
 constexpr uint32_t VuPeakMaxElapsedFrames = 255;
 constexpr int32_t VuBarsPerCell = 10;
+// Glyph IDs 0-10 are ordinary bar levels; use a separate ID for the thin
+// marker.
+constexpr int32_t VuPeakMarkerGlyph = VuBarsPerCell + 1;
 
 static_assert(VuBarsPerCell * std::numeric_limits<uint8_t>::max() <=
                   std::numeric_limits<int16_t>::max(),
@@ -105,8 +107,10 @@ inline int32_t VuMeterMarkerCell(const VuMeterPeakState &peak, int32_t bars,
 }
 
 inline int32_t VuMeterCellGlyph(int32_t bars, int32_t markerCell, int32_t row) {
-  const int32_t level =
-      row == markerCell ? VuPeakMarkerLevel : bars - VuBarsPerCell * row;
+  if (row == markerCell) {
+    return VuPeakMarkerGlyph;
+  }
+  const int32_t level = bars - VuBarsPerCell * row;
   return std::clamp<int32_t>(level, 0, VuBarsPerCell);
 }
 

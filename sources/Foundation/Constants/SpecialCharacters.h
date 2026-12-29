@@ -59,6 +59,8 @@
 #define char_bargraph_bar8_s "\xA8"
 #define char_bargraph_bar9_s "\xA8"
 #define char_bargraph_bar10_s "\xDB"
+// One-step glyph for thin VU peak-hold markers.
+#define char_vu_peak_marker_s "\xA0"
 
 #define char_key_right_s "\x97"
 #define char_key_up_s "\x98"

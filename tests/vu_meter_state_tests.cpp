@@ -93,9 +93,11 @@ TEST_CASE("VU marker cells respect bar boundaries and tiny scaling") {
 
 TEST_CASE("VU cell glyphs preserve marker and blank semantics") {
   CHECK(VuMeterCellGlyph(0, -1, 0) == 0);
-  CHECK(VuMeterCellGlyph(20, 1, 1) == VuPeakMarkerLevel);
+  CHECK(VuMeterCellGlyph(20, 1, 1) == VuPeakMarkerGlyph);
   CHECK(VuMeterCellGlyph(20, 1, 0) == VuBarsPerCell);
   CHECK(VuMeterCellGlyph(20, 1, 2) == 0);
+  CHECK(VuMeterCellGlyph(1, -1, 0) == 1);
+  CHECK(VuMeterCellGlyph(20, -1, 1) == VuBarsPerCell);
 }
 
 TEST_CASE("VU render state keeps marker coordinates per view") {

@@ -45,6 +45,11 @@ etl::array<VuPeakSlot, View::VU_METER_COUNT> vuPeakSlots = {};
 constexpr int32_t VuMeterMaxStepChange = 20;
 constexpr int32_t VuMeterFallStepChange = 10;
 
+const char *VuMeterGlyphChar(int32_t glyph) {
+  return glyph == VuPeakMarkerGlyph ? char_vu_peak_marker_s
+                                    : char_bargraph_s(glyph);
+}
+
 BatteryState batteryDisplayState = {
     .percentage = 0,
     .voltage_mv = 0,
@@ -449,11 +454,11 @@ void View::drawVUMeter(int32_t leftBars, int32_t rightBars, GUIPoint pos,
         }
         if (drawLeft) {
           DrawRegionString(region, pos._x, pos._y - row,
-                           char_bargraph_s(newLeftGlyph), props);
+                           VuMeterGlyphChar(newLeftGlyph), props);
         }
         if (drawRight) {
           DrawRegionString(region, pos._x + 1, pos._y - row,
-                           char_bargraph_s(newRightGlyph), props);
+                           VuMeterGlyphChar(newRightGlyph), props);
         }
       }
     }
