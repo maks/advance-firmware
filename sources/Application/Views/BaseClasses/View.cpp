@@ -35,6 +35,16 @@ int View::margin_ = 0;
 int View::songRowCount_ = 16;
 
 namespace {
+struct VuPeakSlot {
+  VuMeterPeakState left;
+  VuMeterPeakState right;
+  uint32_t frame = 0;
+};
+
+etl::array<VuPeakSlot, View::VU_METER_COUNT> vuPeakSlots = {};
+constexpr int32_t VuMeterMaxStepChange = 20;
+constexpr int32_t VuMeterFallStepChange = 10;
+
 BatteryState batteryDisplayState = {
     .percentage = 0,
     .voltage_mv = 0,
@@ -79,11 +89,10 @@ View::View(GUIWindow &w, ViewData *viewData)
   locked_ = false;
   modalView_ = 0;
   modalViewCallback_ = ModalViewCallback();
-  // Initialize VU meter tracking variables
-  for (int i = 0; i < VU_METER_COUNT; i++) {
-    prevLeftVU_[i] = 0;
-    prevRightVU_[i] = 0;
+  for (VuMeterViewState &state : vuMeterState_) {
+    state = VuMeterViewState{};
   }
+  vuMeterRepaintMask_ = static_cast<uint16_t>((1u << VU_METER_COUNT) - 1u);
 }
 GUIPoint View::GetAnchor() {
   // Original code had a dynamic anchor point dending on song count, but
@@ -309,22 +318,41 @@ void View::drawMasterVuMeter(Player *player, GUITextProperties props,
     meterHeight = vu->rows;
     pos = GUIPoint(0, meterHeight - 1);
   }
-  // Use index 0 for the master VU meter
-  drawVUMeter(leftBars, rightBars, pos, props, 0, forceRedraw, meterHeight,
-              region);
+  drawVUMeter(leftBars, rightBars, pos, props, VU_MASTER_INDEX, forceRedraw,
+              meterHeight, region);
 }
 
 void View::drawVUMeter(int32_t leftBars, int32_t rightBars, GUIPoint pos,
-                       GUITextProperties props, int vuIndex, bool forceRedraw,
-                       uint8_t meterHeight, uint8_t region) {
+                       GUITextProperties props, int32_t vuIndex,
+                       bool forceRedraw, uint8_t meterHeight, uint8_t region) {
+  if (vuIndex < 0 || vuIndex >= VU_METER_COUNT || meterHeight == 0) {
+    return;
+  }
+
+  const int32_t height = meterHeight;
   // Half-height glyphs double the bar units while preserving physical motion
   // and the height of the clipping band.
-  const int stepScale = region == TEXT_REGION_VU ? 2 : 1;
-  const int32_t localMeterMax = meterHeight * 10 - stepScale;
+  const int32_t stepScale = region == TEXT_REGION_VU ? 2 : 1;
+  const int32_t localMeterMax = height * VuBarsPerCell - stepScale;
   const int32_t coloredRows = std::max<int32_t>(
-      2, (7 * meterHeight + (VU_METER_HEIGHT / 2)) / VU_METER_HEIGHT);
-  const int32_t warnLevel = meterHeight - coloredRows - 1;
-  const int32_t clipLevel = meterHeight - stepScale;
+      2, (7 * height + (VU_METER_HEIGHT / 2)) / VU_METER_HEIGHT);
+  const int32_t warnLevel = height - coloredRows - 1;
+  const int32_t clipLevel = height - stepScale;
+
+  // Keep peaks in the canonical bar domain, independently of meter scaling.
+  leftBars = std::clamp<int32_t>(leftBars, 0, VU_METER_MAX);
+  rightBars = std::clamp<int32_t>(rightBars, 0, VU_METER_MAX);
+
+  VuPeakSlot &peakSlot = vuPeakSlots[vuIndex];
+  VuMeterViewState &viewState = vuMeterState_[vuIndex];
+
+  // Time is counted in elapsed animation frames. Drawing a meter twice in one
+  // frame does not double-count time, and time passes while a screen is hidden.
+  const uint32_t frame = AppWindow::GetAnimationFrameCounter();
+  const uint32_t elapsed = VuMeterElapsedFrames(frame, peakSlot.frame);
+  peakSlot.frame = frame;
+  UpdateVuMeterPeak(peakSlot.left, leftBars, elapsed, VU_METER_MAX);
+  UpdateVuMeterPeak(peakSlot.right, rightBars, elapsed, VU_METER_MAX);
 
   leftBars = (leftBars * localMeterMax) / VU_METER_MAX;
   rightBars = (rightBars * localMeterMax) / VU_METER_MAX;
@@ -333,76 +361,109 @@ void View::drawVUMeter(int32_t leftBars, int32_t rightBars, GUIPoint pos,
   leftBars = std::min<int32_t>(leftBars, localMeterMax);
   rightBars = std::min<int32_t>(rightBars, localMeterMax);
 
-  // Add inertia effect by limiting the rate of change
-  // Maximum step change allowed per update
-  // Half-height glyphs need twice as many bar steps for the same physical
-  // movement. Keep the existing response of ordinary mixer channel meters.
-  const int maxStepChange = 20 * stepScale;
-  const int fallStepChange = 10 * stepScale;
+  // Add inertia effect by limiting the rate of change. Half-height glyphs
+  // need twice as many bar steps for the same physical movement.
+  const int32_t maxStepChange = VuMeterMaxStepChange * stepScale;
+  const int32_t fallStepChange = VuMeterFallStepChange * stepScale;
 
-  // For rising levels (current > previous), allow faster response
-  if (leftBars > prevLeftVU_[vuIndex]) {
-    // If the difference is greater than maxStepChange, limit it
-    if (leftBars - prevLeftVU_[vuIndex] > maxStepChange) {
-      leftBars = prevLeftVU_[vuIndex] + maxStepChange;
-    }
-  }
-  // For falling levels (current < previous), add more inertia for a slower fall
-  else if (leftBars < prevLeftVU_[vuIndex]) {
-    // Use a smaller step for falling levels to create more inertia
-    if (prevLeftVU_[vuIndex] - leftBars > fallStepChange) {
-      leftBars = prevLeftVU_[vuIndex] - fallStepChange;
-    }
+  if (leftBars > viewState.previousLeft) {
+    leftBars =
+        std::min<int32_t>(leftBars, viewState.previousLeft + maxStepChange);
+  } else if (leftBars < viewState.previousLeft) {
+    leftBars =
+        std::max<int32_t>(leftBars, viewState.previousLeft - fallStepChange);
   }
 
-  // Same for right channel
-  if (rightBars > prevRightVU_[vuIndex]) {
-    if (rightBars - prevRightVU_[vuIndex] > maxStepChange) {
-      rightBars = prevRightVU_[vuIndex] + maxStepChange;
-    }
-  } else if (rightBars < prevRightVU_[vuIndex]) {
-    if (prevRightVU_[vuIndex] - rightBars > fallStepChange) {
-      rightBars = prevRightVU_[vuIndex] - fallStepChange;
-    }
+  if (rightBars > viewState.previousRight) {
+    rightBars =
+        std::min<int32_t>(rightBars, viewState.previousRight + maxStepChange);
+  } else if (rightBars < viewState.previousRight) {
+    rightBars =
+        std::max<int32_t>(rightBars, viewState.previousRight - fallStepChange);
   }
 
-  // Left channel: Handle level changes
-  bool leftChanged = (leftBars != prevLeftVU_[vuIndex]);
-  bool rightChanged = (rightBars != prevRightVU_[vuIndex]);
+  // A layout change can make the previous smoothed value exceed the new
+  // meter's range even after the inertia limit above.
+  leftBars = std::clamp<int32_t>(leftBars, 0, localMeterMax);
+  rightBars = std::clamp<int32_t>(rightBars, 0, localMeterMax);
 
-  if (forceRedraw || leftChanged || rightChanged) {
-    // If forcing redraw or level changed, redraw the entire meter
+  const int32_t markerLeft =
+      VuMeterMarkerCell(peakSlot.left, leftBars, localMeterMax, VU_METER_MAX);
+  const int32_t markerRight =
+      VuMeterMarkerCell(peakSlot.right, rightBars, localMeterMax, VU_METER_MAX);
 
-    // Then draw the active cells with inversion enabled
+  // A base-screen clear invalidates this view. Active cells are sufficient;
+  // blank cells may contain other content and must be left alone.
+  const bool cleared = (vuMeterRepaintMask_ & (1u << vuIndex)) != 0;
+  const bool repaint = forceRedraw || cleared;
+  const bool leftChanged = repaint || (leftBars != viewState.previousLeft) ||
+                           (markerLeft != viewState.drawnLeftCell);
+  const bool rightChanged = repaint || (rightBars != viewState.previousRight) ||
+                            (markerRight != viewState.drawnRightCell);
+  const bool silentRepaint = cleared && leftBars == 0 && rightBars == 0 &&
+                             markerLeft < 0 && markerRight < 0;
+
+  if (!silentRepaint && (leftChanged || rightChanged)) {
     props.invert_ = false;
+    ColorDefinition currentColor = CD_BACKGROUND;
 
-    for (int i = 0; i < meterHeight; i++) {
-      // Set appropriate color based on level
-      if (i >= clipLevel) {
-        SetColor(CD_ERROR);
-      } else if (i > warnLevel) {
-        SetColor(CD_WARN);
-      } else {
-        SetColor(CD_INFO);
+    for (int32_t row = 0; row < height; ++row) {
+      const int32_t oldLeftGlyph = VuMeterCellGlyph(
+          viewState.previousLeft, viewState.drawnLeftCell, row);
+      const int32_t newLeftGlyph = VuMeterCellGlyph(leftBars, markerLeft, row);
+      const int32_t oldRightGlyph = VuMeterCellGlyph(
+          viewState.previousRight, viewState.drawnRightCell, row);
+      const int32_t newRightGlyph =
+          VuMeterCellGlyph(rightBars, markerRight, row);
+
+      // Clear only cells that this meter previously drew. ClearRegionTextRect
+      // also restores CD_BACKGROUND properties, matching AppWindow::Clear().
+      const bool eraseLeft =
+          leftChanged && !cleared && newLeftGlyph == 0 && oldLeftGlyph > 0;
+      const bool eraseRight =
+          rightChanged && !cleared && newRightGlyph == 0 && oldRightGlyph > 0;
+      const bool drawLeft = leftChanged && newLeftGlyph > 0 &&
+                            (repaint || oldLeftGlyph != newLeftGlyph);
+      const bool drawRight = rightChanged && newRightGlyph > 0 &&
+                             (repaint || oldRightGlyph != newRightGlyph);
+
+      if (eraseLeft) {
+        ClearRegionTextRect(region, pos._x, pos._y - row, 1, 1);
+      }
+      if (eraseRight) {
+        ClearRegionTextRect(region, pos._x + 1, pos._y - row, 1, 1);
       }
 
-      // draw left channel if changed
-      if (forceRedraw || leftChanged) {
-        DrawRegionString(region, pos._x, pos._y - i,
-                         char_bargraph_s(leftBars - 10 * i), props);
-      }
-
-      // draw right channel if changed
-      if (forceRedraw || rightChanged) {
-        DrawRegionString(region, pos._x + 1, pos._y - i,
-                         char_bargraph_s(rightBars - 10 * i), props);
+      if (drawLeft || drawRight) {
+        ColorDefinition color = CD_INFO;
+        if (row >= clipLevel) {
+          color = CD_ERROR;
+        } else if (row > warnLevel) {
+          color = CD_WARN;
+        }
+        // Rows are visited from bottom to top, so at most the three band
+        // transitions require a color change.
+        if (color != currentColor) {
+          SetColor(color);
+          currentColor = color;
+        }
+        if (drawLeft) {
+          DrawRegionString(region, pos._x, pos._y - row,
+                           char_bargraph_s(newLeftGlyph), props);
+        }
+        if (drawRight) {
+          DrawRegionString(region, pos._x + 1, pos._y - row,
+                           char_bargraph_s(newRightGlyph), props);
+        }
       }
     }
   }
 
-  // Store the current values for next time
-  prevLeftVU_[vuIndex] = leftBars;
-  prevRightVU_[vuIndex] = rightBars;
+  viewState.previousLeft = static_cast<int16_t>(leftBars);
+  viewState.previousRight = static_cast<int16_t>(rightBars);
+  viewState.drawnLeftCell = static_cast<int16_t>(markerLeft);
+  viewState.drawnRightCell = static_cast<int16_t>(markerRight);
+  vuMeterRepaintMask_ &= static_cast<uint16_t>(~(1u << vuIndex));
 }
 
 void View::DoModal(ModalView *view, ModalViewCallback cb) {
@@ -612,9 +673,20 @@ bool View::handleDeferredPlayButton(uint16_t eventMask, uint16_t heldMask,
   return true;
 }
 
-void View::Clear() { ((AppWindow &)w_).Clear(); }
+void View::InvalidateVUMeters() {
+  vuMeterRepaintMask_ = static_cast<uint16_t>((1u << VU_METER_COUNT) - 1u);
+}
 
-void View::ForceClear() { ((AppWindow &)w_).Clear(true); }
+void View::Clear() {
+  ((AppWindow &)w_).Clear();
+  // Also cover calls made on a view other than AppWindow's current view.
+  InvalidateVUMeters();
+}
+
+void View::ForceClear() {
+  ((AppWindow &)w_).Clear(true);
+  InvalidateVUMeters();
+}
 
 void View::SetColor(ColorDefinition cd) { ((AppWindow &)w_).SetColor(cd); };
 
