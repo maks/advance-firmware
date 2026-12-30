@@ -11,6 +11,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
+#include <new>
 
 namespace {
 constexpr uint32_t MaxPresetBytes = 1024U * 1024U;
@@ -35,6 +36,11 @@ struct ParserWorkspace {
   char attribute_[64]{};
   char value_[MaxAttributeValue + 1]{};
   size_t valueLength_ = 0;
+  char normalizedLeaf_[MaxAttributeValue + 1]{};
+  char directory_[PFILENAME_SIZE]{};
+  char samplePath_[PFILENAME_SIZE]{};
+  alignas(FileSystemPath::PathString) unsigned char fullPathStorage_[sizeof(
+      FileSystemPath::PathString)]{};
 };
 
 #if defined(ADV) && !defined(HOST_TEST)
@@ -127,9 +133,9 @@ DecentSamplerPresetResult resolveSamplePath(const char *presetPath,
   if (samplePath == nullptr || samplePath[0] == '\0') {
     return fail(DecentSamplerPresetError::MissingSample, "sample has no path");
   }
-  char normalizedLeaf[MaxAttributeValue + 1]{};
+  char *normalizedLeaf = parserWorkspace.normalizedLeaf_;
   const size_t length = std::strlen(samplePath);
-  if (length >= sizeof(normalizedLeaf)) {
+  if (length >= sizeof(parserWorkspace.normalizedLeaf_)) {
     return fail(DecentSamplerPresetError::InvalidMapping,
                 "sample path is too long");
   }
@@ -143,26 +149,32 @@ DecentSamplerPresetResult resolveSamplePath(const char *presetPath,
                 "sample path must stay inside the preset folder");
   }
 
-  char directory[PFILENAME_SIZE]{};
+  char *directory = parserWorkspace.directory_;
   const char *slash = std::strrchr(presetPath, '/');
   if (slash == nullptr) {
     return fail(DecentSamplerPresetError::InvalidMapping,
                 "preset path must be absolute");
   }
   const size_t directoryLength = static_cast<size_t>(slash - presetPath);
-  if (directoryLength >= sizeof(directory)) {
+  if (directoryLength >= sizeof(parserWorkspace.directory_)) {
     return fail(DecentSamplerPresetError::InvalidMapping,
                 "preset folder path is too long");
   }
   std::memcpy(directory, presetPath, directoryLength);
   directory[directoryLength] = '\0';
-  FileSystemPath::PathString fullPath;
-  if (!FileSystemPath::JoinPath(directory, normalizedLeaf, fullPath) ||
-      fullPath.size() >= resolvedSize) {
+  using FileSystemPath::PathString;
+  auto *fullPath = new (parserWorkspace.fullPathStorage_) PathString();
+  const bool joined = FileSystemPath::JoinPath(directory, normalizedLeaf,
+                                               *fullPath) &&
+                      fullPath->size() < resolvedSize;
+  if (joined) {
+    std::memcpy(resolved, fullPath->c_str(), fullPath->size() + 1);
+  }
+  fullPath->~PathString();
+  if (!joined) {
     return fail(DecentSamplerPresetError::InvalidMapping,
                 "resolved sample path is too long");
   }
-  std::memcpy(resolved, fullPath.c_str(), fullPath.size() + 1);
   return {};
 }
 
@@ -194,9 +206,9 @@ DecentSamplerPresetResult validateZone(DecentSamplerZone &zone,
   if (!zone.path_[0]) {
     return fail(DecentSamplerPresetError::MissingSample, "sample has no path");
   }
-  char samplePath[PFILENAME_SIZE]{};
-  auto pathResult =
-      resolveSamplePath(presetPath, zone.path_, samplePath, sizeof(samplePath));
+  char *samplePath = parserWorkspace.samplePath_;
+  auto pathResult = resolveSamplePath(presetPath, zone.path_, samplePath,
+                                      sizeof(parserWorkspace.samplePath_));
   if (!pathResult) {
     return pathResult;
   }
@@ -206,6 +218,12 @@ DecentSamplerPresetResult validateZone(DecentSamplerZone &zone,
                                   zone.sampleRate_, zone.dataOffset_);
   if (!wavResult) {
     return wavResult;
+  }
+  // Many Decent Sampler presets set end equal to the audio file's frame count
+  // (exclusive end) rather than frameCount - 1 (inclusive index). Accept that
+  // exact boundary by clamping endFrame_ to frameCount.
+  if (zone.endFrame_ == frameCount + 1) {
+    zone.endFrame_ = frameCount;
   }
   if (zone.startFrame_ >= frameCount ||
       (zone.endFrame_ != 0 &&

@@ -142,11 +142,30 @@ constexpr const char *kSysexBackName = "Back";
 #define DS_IMPORT_ATTRIBUTES __attribute__((aligned(32)))
 #else
 #define DS_IMPORT_ATTRIBUTES                                                   \
-  __attribute__((section(".SDRAM1_NC"))) __attribute__((aligned(32)))
+  __attribute__((section(".RAM_EXT"))) __attribute__((aligned(32)))
 #endif
+struct DSImportScratch {
+  FileSystemPath::PathString projectPath;
+  FileSystemPath::PathString instrumentsPath;
+  FileSystemPath::PathString baseName;
+  FileSystemPath::PathString outputDirectory;
+  FileSystemPath::PathString tempPath;
+  uint32_t convertedFrames[DecentSamplerPreset::MaxZones];
+};
+
 static DecentSamplerPreset importPreset DS_IMPORT_ATTRIBUTES;
 static FileSystemPath::PathString importedDecentSamplerPath;
+alignas(DSImportScratch) static unsigned char
+    dsImportScratchStorage[sizeof(DSImportScratch)] DS_IMPORT_ATTRIBUTES;
 #undef DS_IMPORT_ATTRIBUTES
+
+DSImportScratch &getDSImportScratch() {
+  static DSImportScratch *scratch = nullptr;
+  if (scratch == nullptr) {
+    scratch = new (dsImportScratchStorage) DSImportScratch();
+  }
+  return *scratch;
+}
 
 void removeImportedPresetFiles(const char *directory, uint16_t zoneCount,
                                bool removePreset) {
@@ -251,7 +270,13 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
     return false;
   }
 
-  FileSystemPath::PathString projectPath, instrumentsPath, baseName;
+  auto &dsImportScratch = getDSImportScratch();
+  FileSystemPath::PathString &projectPath = dsImportScratch.projectPath;
+  FileSystemPath::PathString &instrumentsPath = dsImportScratch.instrumentsPath;
+  FileSystemPath::PathString &baseName = dsImportScratch.baseName;
+  projectPath.clear();
+  instrumentsPath.clear();
+  baseName.clear();
   if (!FileSystemPath::JoinPath("/projects", projectName, projectPath) ||
       !FileSystemPath::JoinPath(projectPath.c_str(), "instruments",
                                 instrumentsPath) ||
@@ -279,7 +304,8 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
           : MAX_INSTRUMENT_FILENAME_LENGTH;
   std::memcpy(baseNameBuffer, baseName.c_str(), boundedBaseNameLength);
 
-  FileSystemPath::PathString outputDirectory;
+  FileSystemPath::PathString &outputDirectory = dsImportScratch.outputDirectory;
+  outputDirectory.clear();
   bool foundDirectory = false;
   for (uint16_t suffix = 0; suffix < 1000; ++suffix) {
     char suffixText[8]{};
@@ -314,6 +340,7 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
   }
 
   // Project exports use numbered, already converted 44.1 kHz WAV files.
+  FileSystemPath::PathString &tempPath = dsImportScratch.tempPath;
   bool convertedProjectPreset = true;
   for (uint16_t i = 0; i < importPreset.zoneCount_; ++i) {
     uint16_t fileIndex = i;
@@ -327,10 +354,10 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
     char expectedName[20];
     npf_snprintf(expectedName, sizeof(expectedName), "sample%03u.wav",
                  fileIndex);
-    FileSystemPath::PathString leaf;
+    tempPath.clear();
     if (importPreset.zones_[i].sampleRate_ != 44100 ||
-        !FileSystemPath::BaseName(importPreset.zones_[i].path_, leaf) ||
-        leaf != expectedName) {
+        !FileSystemPath::BaseName(importPreset.zones_[i].path_, tempPath) ||
+        tempPath != expectedName) {
       convertedProjectPreset = false;
       break;
     }
@@ -338,37 +365,49 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
 
   SamplePool *pool = SamplePool::GetInstance();
   for (uint16_t i = 0; i < importPreset.zoneCount_; ++i) {
-    bool alreadyConverted = false;
+    uint16_t duplicateOf = i;
     for (uint16_t previous = 0; previous < i; ++previous) {
       if (std::strcmp(importPreset.zones_[i].path_,
                       importPreset.zones_[previous].path_) == 0) {
-        alreadyConverted = true;
+        duplicateOf = previous;
         break;
       }
     }
-    if (alreadyConverted) {
+    if (duplicateOf != i) {
+      dsImportScratch.convertedFrames[i] =
+          dsImportScratch.convertedFrames[duplicateOf];
       continue;
     }
     char fileName[20];
     npf_snprintf(fileName, sizeof(fileName), "sample%03u.wav", i);
-    FileSystemPath::PathString outputSamplePath;
+    tempPath.clear();
     if (!FileSystemPath::JoinPath(outputDirectory.c_str(), fileName,
-                                  outputSamplePath)) {
+                                  tempPath)) {
       conversionError = SampleConversionErrorCode::InvalidOutputPath;
     } else if (!FileSystemPath::IsAbsolutePath(importPreset.zones_[i].path_) ||
                std::strlen(importPreset.zones_[i].path_) >= PFILENAME_SIZE) {
       conversionError = SampleConversionErrorCode::InvalidSourcePath;
     } else if (convertedProjectPreset &&
                !fs->CopyFile(importPreset.zones_[i].path_,
-                             outputSamplePath.c_str())) {
+                             tempPath.c_str())) {
       conversionError = SampleConversionErrorCode::InvalidOutputPath;
     } else if (!convertedProjectPreset &&
                !pool->ConvertSampleFile(importPreset.zones_[i].path_,
-                                        outputSamplePath.c_str(),
-                                        conversionError)) {
+                                        tempPath.c_str(), conversionError)) {
       // The converter sets the specific failure code.
     }
     if (conversionError == SampleConversionErrorCode::None) {
+      dsImportScratch.convertedFrames[i] = 0;
+      if (importPreset.zones_[i].endFrame_ != 0 &&
+          importPreset.zones_[i].endFrame_ <
+              importPreset.zones_[i].frameCount_) {
+        WavFile convertedWav;
+        if (convertedWav.Open(tempPath.c_str()) &&
+            convertedWav.GetSize(-1) > 0) {
+          dsImportScratch.convertedFrames[i] =
+              static_cast<uint32_t>(convertedWav.GetSize(-1));
+        }
+      }
       InstrumentTransferProgress::Update(i + 1, importPreset.zoneCount_);
     }
     if (conversionError != SampleConversionErrorCode::None) {
@@ -378,16 +417,16 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
     }
   }
 
-  FileSystemPath::PathString folderLeaf;
   char presetFileName[MAX_INSTRUMENT_FILENAME_LENGTH + 16]{};
-  if (!FileSystemPath::BaseName(outputDirectory.c_str(), folderLeaf)) {
+  tempPath.clear();
+  if (!FileSystemPath::BaseName(outputDirectory.c_str(), tempPath)) {
     error = "Preset path is too long";
     removeImportedPresetFiles(outputDirectory.c_str(), importPreset.zoneCount_,
                               false);
     return false;
   }
   npf_snprintf(presetFileName, sizeof(presetFileName), "%s.dspreset",
-               folderLeaf.c_str());
+               tempPath.c_str());
   importedPath.clear();
   if (!FileSystemPath::JoinPath(outputDirectory.c_str(), presetFileName,
                                 importedPath)) {
@@ -427,18 +466,26 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
     printer.PushAttribute("loVel", importPreset.zones_[i].lowVelocity_);
     printer.PushAttribute("hiVel", importPreset.zones_[i].highVelocity_);
     const uint32_t sampleRate = importPreset.zones_[i].sampleRate_;
-    const uint64_t convertedStart =
+    const uint32_t convertedStart = static_cast<uint32_t>(
         static_cast<uint64_t>(importPreset.zones_[i].startFrame_) * 44100U /
-        sampleRate;
+        sampleRate);
     if (convertedStart != 0) {
-      printer.PushAttribute("start", convertedStart);
+      printer.PushAttribute("start", static_cast<unsigned>(convertedStart));
     }
-    if (importPreset.zones_[i].endFrame_ != 0) {
-      const uint64_t convertedEnd =
+    if (importPreset.zones_[i].endFrame_ != 0 &&
+        importPreset.zones_[i].endFrame_ <
+            importPreset.zones_[i].frameCount_) {
+      uint64_t convertedEnd =
           (static_cast<uint64_t>(importPreset.zones_[i].endFrame_) * 44100U +
            sampleRate - 1U) /
           sampleRate;
-      printer.PushAttribute("end", convertedEnd - 1);
+      const uint32_t maxFrames = dsImportScratch.convertedFrames[fileIndex];
+      if (maxFrames > 0 && convertedEnd > maxFrames) {
+        convertedEnd = maxFrames;
+      }
+      if (convertedEnd > convertedStart) {
+        printer.PushAttribute("end", static_cast<unsigned>(convertedEnd - 1));
+      }
     }
     printer.CloseElement();
   }

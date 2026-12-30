@@ -582,13 +582,47 @@ void XMLUtil::ToStr(double v, char *buffer, int bufferSize) {
 }
 
 void XMLUtil::ToStr(int64_t v, char *buffer, int bufferSize) {
-  // horrible syntax trick to make the compiler happy about %lld
-  TIXML_SNPRINTF(buffer, bufferSize, "%lld", static_cast<long long>(v));
+  if (buffer == nullptr || bufferSize <= 0) {
+    return;
+  }
+  char digits[24];
+  size_t count = 0;
+  uint64_t magnitude = 0;
+  const bool negative = v < 0;
+  if (negative) {
+    magnitude = static_cast<uint64_t>(-(v + 1)) + 1ULL;
+  } else {
+    magnitude = static_cast<uint64_t>(v);
+  }
+  do {
+    digits[count++] = static_cast<char>('0' + (magnitude % 10ULL));
+    magnitude /= 10ULL;
+  } while (magnitude != 0ULL && count < sizeof(digits));
+  size_t pos = 0;
+  if (negative && pos + 1 < static_cast<size_t>(bufferSize)) {
+    buffer[pos++] = '-';
+  }
+  while (count > 0 && pos + 1 < static_cast<size_t>(bufferSize)) {
+    buffer[pos++] = digits[--count];
+  }
+  buffer[pos] = '\0';
 }
 
 void XMLUtil::ToStr(uint64_t v, char *buffer, int bufferSize) {
-  // horrible syntax trick to make the compiler happy about %llu
-  TIXML_SNPRINTF(buffer, bufferSize, "%llu", (long long)v);
+  if (buffer == nullptr || bufferSize <= 0) {
+    return;
+  }
+  char digits[24];
+  size_t count = 0;
+  do {
+    digits[count++] = static_cast<char>('0' + (v % 10ULL));
+    v /= 10ULL;
+  } while (v != 0ULL && count < sizeof(digits));
+  size_t pos = 0;
+  while (count > 0 && pos + 1 < static_cast<size_t>(bufferSize)) {
+    buffer[pos++] = digits[--count];
+  }
+  buffer[pos] = '\0';
 }
 
 bool XMLUtil::ToInt(const char *str, int *value) {

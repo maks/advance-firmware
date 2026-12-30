@@ -965,22 +965,11 @@ InstrumentType PersistencyService::DetectInstrumentType(const char *name) {
   return importedType;
 }
 
-PersistencyResult
-PersistencyService::ImportInstrument(I_Instrument *instrument, const char *name,
-                                     const char *projectName) {
-  FileSystemPath::PathString instrumentPath;
-  if (!resolveInstrumentPath(name, instrumentPath)) {
-    Trace::Error("PERSISTENCYSERVICE: Could not resolve instrument path: %s",
-                 name ? name : "(null)");
-    return PERSIST_ERROR;
-  }
-
-  if (instrument != nullptr && instrument->GetType() == IT_MSAMPLER) {
-    auto *msampler = static_cast<MSamplerInstrument *>(instrument);
-    return msampler->LoadPreset(instrumentPath.c_str()) ? PERSIST_LOADED
-                                                        : PERSIST_ERROR;
-  }
-
+namespace {
+__attribute__((noinline)) PersistencyResult
+importXmlInstrument(I_Instrument *instrument,
+                    const FileSystemPath::PathString &instrumentPath,
+                    const char *projectName) {
   // Load the XML document
   PersistencyDocument doc;
   if (!doc.Load(instrumentPath.c_str())) {
@@ -1108,4 +1097,24 @@ PersistencyService::ImportInstrument(I_Instrument *instrument, const char *name,
   Trace::Log("PERSISTENCYSERVICE", "Set instrument name to: %s",
              instrumentName.c_str());
   return PERSIST_LOADED;
+}
+} // namespace
+
+PersistencyResult
+PersistencyService::ImportInstrument(I_Instrument *instrument, const char *name,
+                                     const char *projectName) {
+  FileSystemPath::PathString instrumentPath;
+  if (!resolveInstrumentPath(name, instrumentPath)) {
+    Trace::Error("PERSISTENCYSERVICE: Could not resolve instrument path: %s",
+                 name ? name : "(null)");
+    return PERSIST_ERROR;
+  }
+
+  if (instrument != nullptr && instrument->GetType() == IT_MSAMPLER) {
+    auto *msampler = static_cast<MSamplerInstrument *>(instrument);
+    return msampler->LoadPreset(instrumentPath.c_str()) ? PERSIST_LOADED
+                                                        : PERSIST_ERROR;
+  }
+
+  return importXmlInstrument(instrument, instrumentPath, projectName);
 }

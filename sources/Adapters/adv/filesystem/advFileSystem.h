@@ -36,7 +36,7 @@ void InvalidateLocalFiles();
 
 class PI_File : public I_File {
 public:
-  PI_File(FIL file, bool writable = false);
+  explicit PI_File(bool writable = false);
   ~PI_File();
   int Read(void *ptr, int size) override;
   int GetC() override;
@@ -64,6 +64,7 @@ private:
   PI_File *nextActive_;
 
   void UnlinkActive();
+  friend class advFileSystem;
   friend void InvalidateLocalFiles();
 };
 

@@ -192,29 +192,33 @@ FileHandle advFileSystem::Open(const char *name, const char *mode) {
     return FileHandle();
   }
 
-  FIL cwd;
-  PI_File *wFile = 0;
-  FRESULT res = f_open(&cwd, name, rmode);
-  if (res == FR_LOCKED) {
-    Trace::Error("FILESYSTEM: Cannot open file (locked): %s (mode:%s)", name,
-                 mode);
-    return FileHandle();
-  }
-  if (res != FR_OK) {
-    Trace::Error("FILESYSTEM: Cannot open file:%s (mode:%s, err:%d)", name,
-                 mode, static_cast<int>(res));
-    return FileHandle();
-  }
   taskENTER_CRITICAL();
-  wFile = filePool.create(cwd, writable);
+  PI_File *wFile = filePool.create(writable);
   taskEXIT_CRITICAL();
   if (wFile == nullptr) {
-    // Avoid leaking an open FATFS object when the pool is exhausted.
-    f_close(&cwd);
     Trace::Error("FILESYSTEM: No file slots available (max %d)",
                  static_cast<int>(FF_FS_LOCK));
     return FileHandle();
   }
+  FRESULT res = f_open(&wFile->file_, name, rmode);
+  if (res != FR_OK) {
+    taskENTER_CRITICAL();
+    filePool.destroy(wFile);
+    taskEXIT_CRITICAL();
+    if (res == FR_LOCKED) {
+      Trace::Error("FILESYSTEM: Cannot open file (locked): %s (mode:%s)", name,
+                   mode);
+    } else {
+      Trace::Error("FILESYSTEM: Cannot open file:%s (mode:%s, err:%d)", name,
+                   mode, static_cast<int>(res));
+    }
+    return FileHandle();
+  }
+  taskENTER_CRITICAL();
+  wFile->isOpen_ = true;
+  wFile->nextActive_ = activeFiles;
+  activeFiles = wFile;
+  taskEXIT_CRITICAL();
   AdvSdAccessLocalHandleOpened();
   return MakeFileHandle(wFile);
 }
@@ -556,12 +560,10 @@ bool advFileSystem::RenameDir(const char *srcPath, const char *destPath) {
   return f_rename(srcPath, destPath) == FR_OK;
 }
 
-PI_File::PI_File(FIL file, bool writable)
-    : file_(file), isOpen_(true), writable_(writable), writeFailed_(false),
+PI_File::PI_File(bool writable)
+    : file_{}, isOpen_(false), writable_(writable), writeFailed_(false),
       closeFailed_(false), finalizationFailed_(false), operationError_(FR_OK),
-      nextActive_(activeFiles) {
-  activeFiles = this;
-}
+      nextActive_(nullptr) {}
 
 void PI_File::UnlinkActive() {
   PI_File **link = &activeFiles;

@@ -5,9 +5,11 @@
 #include "Application/Instruments/DecentSamplerPreset.h"
 #include "Application/Instruments/WavFile.h"
 #include "Application/Instruments/WavHeader.h"
+#include "Externals/TinyXML2/tinyxml2.h"
 #include "System/FileSystem/FakeFileSystem.h"
 #include "TestStreamingSamplePool.h"
 #include "doctest/doctest.h"
+#include <string>
 
 namespace {
 class FileSystemScope {
@@ -194,4 +196,55 @@ TEST_CASE("AIFF rejects truncated sample data") {
   addAiff(fs, "/instruments/truncated.aif", true);
   WavFile file;
   CHECK_FALSE(file.Open("/instruments/truncated.aif"));
+}
+
+TEST_CASE("DecentSampler accepts end equal to sample frameCount and rejects "
+          "beyond frameCount") {
+  FakeFileSystem fs;
+  FileSystemScope scope(&fs);
+  fs.AddDirectory("/instruments");
+  addPcm16Wav(fs, "/instruments/C4.wav"); // 4 frames
+
+  fs.AddFile("/instruments/ExactEnd.dspreset",
+             "<DecentSampler><groups><group><sample path=\"C4.wav\" "
+             "rootNote=\"60\" start=\"1\" end=\"4\"/></group></groups>"
+             "</DecentSampler>");
+  DecentSamplerPreset preset;
+  REQUIRE(LoadDecentSamplerPreset("/instruments/ExactEnd.dspreset", preset));
+  REQUIRE(preset.zoneCount_ == 1);
+  CHECK(preset.zones_[0].startFrame_ == 1);
+  CHECK(preset.zones_[0].endFrame_ == 4);
+
+  fs.AddFile("/instruments/PastEnd.dspreset",
+             "<DecentSampler><groups><group><sample path=\"C4.wav\" "
+             "rootNote=\"60\" end=\"5\"/></group></groups></DecentSampler>");
+  const auto pastEnd =
+      LoadDecentSamplerPreset("/instruments/PastEnd.dspreset", preset);
+  CHECK_FALSE(pastEnd);
+  CHECK(pastEnd.error_ == DecentSamplerPresetError::InvalidMapping);
+}
+
+TEST_CASE("tinyxml2 XMLPrinter formats 64-bit integer attributes cleanly") {
+  FakeFileSystem fs;
+  FileSystemScope scope(&fs);
+  fs.AddFile("/out.xml");
+  {
+    auto file = fs.Open("/out.xml", "w");
+    REQUIRE(file);
+    tinyxml2::XMLPrinter printer(file.get(), true);
+    printer.OpenElement("sample");
+    printer.PushAttribute("u0", uint64_t{0});
+    printer.PushAttribute("u64", uint64_t{143408});
+    printer.PushAttribute("ubig", uint64_t{5000000000ULL});
+    printer.PushAttribute("i64neg", int64_t{-42});
+    printer.CloseElement();
+  }
+  auto readBack = fs.Open("/out.xml", "r");
+  REQUIRE(readBack);
+  std::string xml;
+  for (int c = readBack->GetC(); c != EOF; c = readBack->GetC()) {
+    xml.push_back(static_cast<char>(c));
+  }
+  CHECK(xml == "<sample u0=\"0\" u64=\"143408\" ubig=\"5000000000\" "
+               "i64neg=\"-42\"/>\n");
 }
