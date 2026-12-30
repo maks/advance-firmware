@@ -164,9 +164,9 @@ DecentSamplerPresetResult resolveSamplePath(const char *presetPath,
   directory[directoryLength] = '\0';
   using FileSystemPath::PathString;
   auto *fullPath = new (parserWorkspace.fullPathStorage_) PathString();
-  const bool joined = FileSystemPath::JoinPath(directory, normalizedLeaf,
-                                               *fullPath) &&
-                      fullPath->size() < resolvedSize;
+  const bool joined =
+      FileSystemPath::JoinPath(directory, normalizedLeaf, *fullPath) &&
+      fullPath->size() < resolvedSize;
   if (joined) {
     std::memcpy(resolved, fullPath->c_str(), fullPath->size() + 1);
   }

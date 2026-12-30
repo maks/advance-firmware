@@ -144,15 +144,17 @@ void SerialDebugUI::dispatchCmd(char *input) {
   argBuffer[0] = '\0';
 
   if (!cmdView.empty()) {
-    const size_t n =
-        cmdView.size() < sizeof(cmdBuffer) - 1 ? cmdView.size() : sizeof(cmdBuffer) - 1;
+    const size_t n = cmdView.size() < sizeof(cmdBuffer) - 1
+                         ? cmdView.size()
+                         : sizeof(cmdBuffer) - 1;
     memcpy(cmdBuffer, cmdView.data(), n);
     cmdBuffer[n] = '\0';
   }
 
   if (!argView.empty()) {
-    const size_t n =
-        argView.size() < sizeof(argBuffer) - 1 ? argView.size() : sizeof(argBuffer) - 1;
+    const size_t n = argView.size() < sizeof(argBuffer) - 1
+                         ? argView.size()
+                         : sizeof(argBuffer) - 1;
     memcpy(argBuffer, argView.data(), n);
     argBuffer[n] = '\0';
   }
@@ -381,7 +383,8 @@ void SerialDebugUI::sendKey(const char *arg) {
 
   uint16_t mods = 0;
   uint16_t action = 0;
-  const uint16_t modBits = KEY_ALT | KEY_EDIT | KEY_ENTER | KEY_NAV | KEY_SELECT;
+  const uint16_t modBits =
+      KEY_ALT | KEY_EDIT | KEY_ENTER | KEY_NAV | KEY_SELECT;
   const char *p = arg;
   while (*p != '\0') {
     const char *plus = strchr(p, '+');

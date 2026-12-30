@@ -155,8 +155,8 @@ struct DSImportScratch {
 
 static DecentSamplerPreset importPreset DS_IMPORT_ATTRIBUTES;
 static FileSystemPath::PathString importedDecentSamplerPath;
-alignas(DSImportScratch) static unsigned char
-    dsImportScratchStorage[sizeof(DSImportScratch)] DS_IMPORT_ATTRIBUTES;
+alignas(DSImportScratch) static unsigned char dsImportScratchStorage[sizeof(
+    DSImportScratch)] DS_IMPORT_ATTRIBUTES;
 #undef DS_IMPORT_ATTRIBUTES
 
 DSImportScratch &getDSImportScratch() {
@@ -388,8 +388,7 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
                std::strlen(importPreset.zones_[i].path_) >= PFILENAME_SIZE) {
       conversionError = SampleConversionErrorCode::InvalidSourcePath;
     } else if (convertedProjectPreset &&
-               !fs->CopyFile(importPreset.zones_[i].path_,
-                             tempPath.c_str())) {
+               !fs->CopyFile(importPreset.zones_[i].path_, tempPath.c_str())) {
       conversionError = SampleConversionErrorCode::InvalidOutputPath;
     } else if (!convertedProjectPreset &&
                !pool->ConvertSampleFile(importPreset.zones_[i].path_,
@@ -473,8 +472,7 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
       printer.PushAttribute("start", static_cast<unsigned>(convertedStart));
     }
     if (importPreset.zones_[i].endFrame_ != 0 &&
-        importPreset.zones_[i].endFrame_ <
-            importPreset.zones_[i].frameCount_) {
+        importPreset.zones_[i].endFrame_ < importPreset.zones_[i].frameCount_) {
       uint64_t convertedEnd =
           (static_cast<uint64_t>(importPreset.zones_[i].endFrame_) * 44100U +
            sampleRate - 1U) /
