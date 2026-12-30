@@ -89,6 +89,7 @@ public:
   void RetryUsbDiskReload();
 #if defined(SERIAL_REPL)
   void RequestUsbDiskAccessFromRepl() { replUsbDiskRequest_ = true; }
+  void DumpScreenToTrace() const;
 #endif
 #endif
   bool GetSongSelectionRect(GUIRect &selectionRect) const;

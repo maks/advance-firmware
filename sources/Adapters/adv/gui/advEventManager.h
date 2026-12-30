@@ -65,7 +65,7 @@ private:
 
 #ifdef SERIAL_REPL
   static SerialDebugUI serialDebugUI_;
-  static const int INPUT_BUFFER_SIZE = 80;
+  static const int INPUT_BUFFER_SIZE = 160;
   static char inBuffer[INPUT_BUFFER_SIZE];
 #endif
 };

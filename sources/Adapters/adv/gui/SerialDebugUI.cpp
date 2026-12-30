@@ -12,15 +12,19 @@
 
 #include "SerialDebugUI.h"
 #include "../system/advSystem.h"
+#include "../system/input.h"
 #include "Adapters/adv/audio/record.h"
 #include "Adapters/adv/usb/usb_disk.h"
 #include "Application/AppWindow.h"
 #include "Application/Model/Config.h"
+#include "FreeRTOS.h"
 #include "System/FileSystem/FileSystem.h"
 #include "System/FileSystem/I_File.h"
 #include "System/FileSystem/PathUtils.h"
 #include "System/System/System.h"
+#include "eventQueue.h"
 #include "main.h"
+#include "task.h"
 #include <etl/string.h>
 #include <etl/string_view.h>
 
@@ -37,7 +41,7 @@ extern UART_HandleTypeDef huart1; // Declare the UART handle
 #define CR 13
 #define LF 10
 #define ENDSTDIN 255
-#define READ_BUFFER_SIZE 32
+#define READ_BUFFER_SIZE 160
 
 namespace {
 
@@ -64,8 +68,9 @@ SerialDebugUI::SerialDebugUI() {}
 // string they entered up to pressing return
 bool SerialDebugUI::readSerialIn(char *buffer, short size) {
   uint8_t chr;
-  // Check if a character is available in the UART receive buffer
-  if (HAL_UART_Receive(&huart1, &chr, 1, 0) == HAL_OK) {
+  bool dispatched = false;
+  // Drain all currently available bytes from the UART receive buffer
+  while (HAL_UART_Receive(&huart1, &chr, 1, 0) == HAL_OK) {
     // Handle backspace or delete key
     if (chr == BACKSPACE || chr == DELETE) {
       if (lp_ > 0) {
@@ -92,13 +97,15 @@ bool SerialDebugUI::readSerialIn(char *buffer, short size) {
                (buffer[len - 1] == '\r' || buffer[len - 1] == '\n')) {
           buffer[--len] = '\0';
         }
-        dispatchCmd(buffer);
+        if (len > 0) {
+          dispatchCmd(buffer);
+          dispatched = true;
+        }
         lp_ = 0; // reset string buffer pointer
-        return true;
       }
     }
   }
-  return false;
+  return dispatched;
 }
 
 void SerialDebugUI::dispatchCmd(char *input) {
@@ -131,17 +138,23 @@ void SerialDebugUI::dispatchCmd(char *input) {
   }
 
   // Convert to C strings for compatibility with existing code
-  char cmdBuffer[READ_BUFFER_SIZE] = {0};
-  char argBuffer[READ_BUFFER_SIZE] = {0};
+  static char cmdBuffer[READ_BUFFER_SIZE];
+  static char argBuffer[READ_BUFFER_SIZE];
+  cmdBuffer[0] = '\0';
+  argBuffer[0] = '\0';
 
   if (!cmdView.empty()) {
-    strncpy(cmdBuffer, cmdView.data(), cmdView.size());
-    cmdBuffer[cmdView.size()] = '\0';
+    const size_t n =
+        cmdView.size() < sizeof(cmdBuffer) - 1 ? cmdView.size() : sizeof(cmdBuffer) - 1;
+    memcpy(cmdBuffer, cmdView.data(), n);
+    cmdBuffer[n] = '\0';
   }
 
   if (!argView.empty()) {
-    strncpy(argBuffer, argView.data(), argView.size());
-    argBuffer[argView.size()] = '\0';
+    const size_t n =
+        argView.size() < sizeof(argBuffer) - 1 ? argView.size() : sizeof(argBuffer) - 1;
+    memcpy(argBuffer, argView.data(), n);
+    argBuffer[n] = '\0';
   }
 
   // Use these buffers for command processing
@@ -173,9 +186,14 @@ void SerialDebugUI::dispatchCmd(char *input) {
     StopRecording();
   } else if (strcmp(cmd, "usbdisk") == 0) {
     usbDisk(arg);
+  } else if (strcmp(cmd, "key") == 0) {
+    sendKey(arg);
+  } else if (strcmp(cmd, "screen") == 0) {
+    dumpScreen();
   } else if (strcmp(cmd, "help") == 0) {
     Trace::Log("SERIALDEBUG",
-               "cat, ls, rm, mkdir, rmdir, save, battery, usbdisk, help");
+               "cat, ls, rm, mkdir, rmdir, save, battery, usbdisk, key, "
+               "screen, help");
   } else {
     Trace::Log("SERIALDEBUG", "unknown command");
   }
@@ -323,5 +341,91 @@ void SerialDebugUI::usbDisk(const char *arg) {
   }
   app->RequestUsbDiskAccessFromRepl();
   Trace::Log("USBDISK", "USB disk enable queued");
+#endif
+}
+
+void SerialDebugUI::sendKey(const char *arg) {
+  if (arg == nullptr || arg[0] == '\0' || eventQueue == nullptr) {
+    Trace::Log("SERIALDEBUG",
+               "usage: key left|right|up|down|enter|edit|nav|alt|play|select "
+               "(combine with +)");
+    return;
+  }
+
+  auto parseButton = [](const char *tok, size_t len) -> uint16_t {
+    auto eq = [tok, len](const char *s) {
+      return strlen(s) == len && strncmp(tok, s, len) == 0;
+    };
+    if (eq("left"))
+      return KEY_LEFT;
+    if (eq("down"))
+      return KEY_DOWN;
+    if (eq("right"))
+      return KEY_RIGHT;
+    if (eq("up"))
+      return KEY_UP;
+    if (eq("alt"))
+      return KEY_ALT;
+    if (eq("edit"))
+      return KEY_EDIT;
+    if (eq("enter"))
+      return KEY_ENTER;
+    if (eq("nav"))
+      return KEY_NAV;
+    if (eq("play"))
+      return KEY_PLAY;
+    if (eq("select"))
+      return KEY_SELECT;
+    return 0;
+  };
+
+  uint16_t mods = 0;
+  uint16_t action = 0;
+  const uint16_t modBits = KEY_ALT | KEY_EDIT | KEY_ENTER | KEY_NAV | KEY_SELECT;
+  const char *p = arg;
+  while (*p != '\0') {
+    const char *plus = strchr(p, '+');
+    const size_t len = plus ? static_cast<size_t>(plus - p) : strlen(p);
+    const uint16_t bit = parseButton(p, len);
+    if (bit == 0) {
+      Trace::Log("SERIALDEBUG", "unknown key token in: %s", arg);
+      return;
+    }
+    if ((bit & modBits) != 0) {
+      mods |= bit;
+    } else {
+      action |= bit;
+    }
+    p = plus ? plus + 1 : p + len;
+  }
+
+  if (mods != 0 && action != 0) {
+    Event evMod(BUTTON_CHANGE, mods, mods);
+    xQueueSend(eventQueue, &evMod, pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(25));
+    Event evAct(BUTTON_CHANGE, action, static_cast<uint16_t>(mods | action));
+    xQueueSend(eventQueue, &evAct, pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(25));
+    Event evRel(BUTTON_CHANGE, static_cast<uint16_t>(mods | action), 0);
+    xQueueSend(eventQueue, &evRel, pdMS_TO_TICKS(100));
+  } else {
+    const uint16_t mask = static_cast<uint16_t>(mods | action);
+    Event evDown(BUTTON_CHANGE, mask, mask);
+    xQueueSend(eventQueue, &evDown, pdMS_TO_TICKS(100));
+    vTaskDelay(pdMS_TO_TICKS(25));
+    Event evUp(BUTTON_CHANGE, mask, 0);
+    xQueueSend(eventQueue, &evUp, pdMS_TO_TICKS(100));
+  }
+  Trace::Log("SERIALDEBUG", "sent key: %s", arg);
+}
+
+void SerialDebugUI::dumpScreen() {
+#if defined(SERIAL_REPL)
+  AppWindow *app = AppWindow::GetInstance();
+  if (app == nullptr) {
+    Trace::Error("SCREEN: AppWindow unavailable");
+    return;
+  }
+  app->DumpScreenToTrace();
 #endif
 }

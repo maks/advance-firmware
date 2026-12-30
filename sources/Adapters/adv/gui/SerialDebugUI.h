@@ -22,6 +22,8 @@ public:
   void shutdown();
   void readBattery();
   void usbDisk(const char *arg);
+  void sendKey(const char *arg);
+  void dumpScreen();
 
 private:
   int lp_ = 0;

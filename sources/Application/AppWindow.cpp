@@ -1838,6 +1838,62 @@ void AppWindow::onQuitApp() {
 
 void AppWindow::Print(char *line) { PrintMultiLine(line); }
 
+#if defined(SERIAL_REPL)
+void AppWindow::DumpScreenToTrace() const {
+  const TextRegionLayout *layout = display_text_layout();
+  if (layout == nullptr) {
+    return;
+  }
+  char line[65];
+  for (uint8_t region = 0; region < layout->count; ++region) {
+    const TextRegionInfo &r = layout->regions[region];
+    const uint16_t cols = std::min<uint16_t>(r.columns, sizeof(line) - 1);
+    for (uint16_t y = 0; y < r.rows; ++y) {
+      bool nonBlank = false;
+      bool hasInvert = false;
+      for (uint16_t x = 0; x < cols; ++x) {
+        const size_t idx = r.offset + y * r.columns + x;
+        const unsigned char c = _charScreen[idx];
+        const unsigned char prop = _charScreenProp[idx];
+        if ((prop & 0x80) != 0) {
+          hasInvert = true;
+        }
+        line[x] = (c >= 32 && c < 127) ? static_cast<char>(c) : ' ';
+        if (line[x] != ' ') {
+          nonBlank = true;
+        }
+      }
+      line[cols] = '\0';
+      if (nonBlank || hasInvert) {
+        Trace::Log("SCREEN", "R%u Y%02u%c|%s|", static_cast<unsigned>(region),
+                   static_cast<unsigned>(y), hasInvert ? '*' : ' ', line);
+      }
+    }
+  }
+  for (uint8_t oi = 0; oi < overlayDepth_; ++oi) {
+    const OverlayCache &o = overlays_[oi];
+    if (!o.placed) {
+      continue;
+    }
+    for (int y = 0; y < 24; ++y) {
+      bool nonBlank = false;
+      for (int x = 0; x < 32; ++x) {
+        const unsigned char c = o.chars[y * 32 + x];
+        line[x] = (c >= 32 && c < 127) ? static_cast<char>(c) : ' ';
+        if (line[x] != ' ') {
+          nonBlank = true;
+        }
+      }
+      line[32] = '\0';
+      if (nonBlank) {
+        Trace::Log("SCREEN", "O%u Y%02u |%s|", static_cast<unsigned>(oi),
+                   static_cast<unsigned>(y), line);
+      }
+    }
+  }
+}
+#endif
+
 void AppWindow::PrintMultiLine(char *line) {
   // Status output belongs to the underlying screen, including when a modal
   // invokes a synchronous operation. Preserve the caller's drawing target.
