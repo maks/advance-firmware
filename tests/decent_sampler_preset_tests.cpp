@@ -302,3 +302,45 @@ TEST_CASE("DecentSampler sets nativePcm16_ only for 44.1 kHz 16-bit PCM WAV") {
   CHECK_FALSE(preset.zones_[2].nativePcm16_);
   CHECK_FALSE(preset.zones_[3].nativePcm16_);
 }
+
+TEST_CASE("SamplePool::ConvertSampleFile cancels cleanly and removes partial "
+          "output") {
+  FakeFileSystem fs;
+  FileSystemScope scope(&fs);
+  fs.AddDirectory("/instruments");
+  addPcm16Wav(fs, "/instruments/src44.wav");
+
+  fs.AddFile("/instruments/src48.wav");
+  {
+    auto file = fs.Open("/instruments/src48.wav", "w");
+    REQUIRE(file);
+    REQUIRE(WavHeaderWriter::WriteHeader(file.get(), 48000, 1, 16));
+    std::vector<int16_t> pcm(48000, 1000);
+    REQUIRE(file->Write(pcm.data(), sizeof(int16_t), pcm.size()) ==
+            static_cast<int32_t>(pcm.size() * sizeof(int16_t)));
+    REQUIRE(WavHeaderWriter::UpdateFileSize(file.get(), 48000, 1, 2));
+  }
+
+  TestStreamingSamplePool pool;
+  SampleConversionErrorCode error = SampleConversionErrorCode::None;
+
+  // Immediate cancel on non-resampled WAV
+  auto alwaysCancel = [](void *) { return true; };
+  CHECK_FALSE(pool.ConvertSampleFile("/instruments/src44.wav",
+                                     "/instruments/out44.wav", error,
+                                     alwaysCancel, nullptr));
+  CHECK(error == SampleConversionErrorCode::Cancelled);
+  CHECK_FALSE(fs.exists("/instruments/out44.wav"));
+
+  // Mid-conversion cancel on resampled WAV
+  int checks = 0;
+  auto cancelAfterFirstCheck = [](void *ctx) {
+    int *count = static_cast<int *>(ctx);
+    return ++(*count) >= 2;
+  };
+  CHECK_FALSE(pool.ConvertSampleFile("/instruments/src48.wav",
+                                     "/instruments/out48.wav", error,
+                                     cancelAfterFirstCheck, &checks));
+  CHECK(error == SampleConversionErrorCode::Cancelled);
+  CHECK_FALSE(fs.exists("/instruments/out48.wav"));
+}

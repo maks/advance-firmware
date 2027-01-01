@@ -6,6 +6,7 @@
 #include "Application/Utils/DrawUtils.h"
 #include "Application/Views/BaseClasses/ModalView.h"
 #include <algorithm>
+#include <atomic>
 #include <new>
 
 // Draw directly to an overlay so synchronous file operations can refresh it
@@ -17,11 +18,25 @@ public:
 
   static void Begin(View &view, const char *title, bool cancellable = false) {
     Finish();
+    cancelRequested_.store(false, std::memory_order_release);
+    cancellableActive_.store(cancellable, std::memory_order_release);
     alignas(InstrumentTransferProgress) static unsigned char
         storage[sizeof(InstrumentTransferProgress)];
     active_ =
         new (storage) InstrumentTransferProgress(view, title, cancellable);
     Update(0, 1);
+  }
+
+  static bool IsCancellable() {
+    return cancellableActive_.load(std::memory_order_acquire);
+  }
+
+  static void RequestCancel() {
+    cancelRequested_.store(true, std::memory_order_release);
+  }
+
+  static bool IsCancelRequested() {
+    return cancelRequested_.load(std::memory_order_acquire);
   }
 
   static void Update(uint32_t completed, uint32_t total) {
@@ -41,6 +56,8 @@ public:
   }
 
   static void Finish() {
+    cancellableActive_.store(false, std::memory_order_release);
+    cancelRequested_.store(false, std::memory_order_release);
     if (!active_)
       return;
     auto &window = static_cast<AppWindow &>(active_->w_);
@@ -50,7 +67,7 @@ public:
   }
 
   void DrawView() override {
-    SetWindow(22, cancellable_ ? 4 : 3);
+    SetWindow(22, cancellable_ ? 5 : 3);
     GUITextProperties props;
     SetColor(CD_NORMAL);
     DrawString(0, 0, title_, props);
@@ -58,7 +75,7 @@ public:
     fillProgressBar(lastPercent_, 100, &bar);
     DrawString(5, 2, bar, props);
     if (cancellable_)
-      DrawString(0, 3, "NAV+LEFT: Cancel", props);
+      DrawString(0, 4, "NAV+LEFT: Cancel", props);
   }
   void OnPlayerUpdate(PlayerEventType, unsigned int) override {}
   void OnFocus() override {}
@@ -67,6 +84,8 @@ public:
 
 private:
   inline static InstrumentTransferProgress *active_ = nullptr;
+  inline static std::atomic<bool> cancellableActive_{false};
+  inline static std::atomic<bool> cancelRequested_{false};
   const char *title_;
   bool cancellable_;
   uint32_t lastPercent_ = UINT32_MAX;

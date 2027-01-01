@@ -22,6 +22,7 @@
 #include "Adapters/adv/usb/usb_utils.h"
 #include "Application/Application.h"
 #include "Application/Model/Config.h"
+#include "Application/Views/InstrumentTransferProgress.h"
 #include "Services/Midi/MidiService.h"
 #include "System/Console/nanoprintf.h"
 #include "advEventManager.h"
@@ -708,6 +709,13 @@ void advEventManager::ProcessInputEvent(void *) {
 
     // Get current mask
     newMask = scanKeys();
+
+    // Allow cancelling synchronous instrument imports directly from the 100 Hz
+    // input task while the UI thread is blocked converting samples.
+    if (InstrumentTransferProgress::IsCancellable() &&
+        (newMask & (KEY_NAV | KEY_LEFT)) == (KEY_NAV | KEY_LEFT)) {
+      InstrumentTransferProgress::RequestCancel();
+    }
 
     // compute mask to send
     sendMask = (newMask ^ buttonMask_) |
