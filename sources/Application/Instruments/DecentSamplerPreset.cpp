@@ -178,10 +178,9 @@ DecentSamplerPresetResult resolveSamplePath(const char *presetPath,
   return {};
 }
 
-DecentSamplerPresetResult validateSample(const char *path, uint32_t &frames,
-                                         uint8_t &channels,
-                                         uint32_t &sampleRate,
-                                         uint32_t &dataOffset) {
+DecentSamplerPresetResult
+validateSample(const char *path, uint32_t &frames, uint8_t &channels,
+               uint32_t &sampleRate, uint32_t &dataOffset, bool &nativePcm16) {
   WavFile wav;
   const auto wavResult = wav.Open(path);
   if (!wavResult && wavResult.error() == INVALID_FILE) {
@@ -198,6 +197,7 @@ DecentSamplerPresetResult validateSample(const char *path, uint32_t &frames,
   channels = static_cast<uint8_t>(wav.GetChannelCount(-1));
   sampleRate = static_cast<uint32_t>(wav.GetSampleRate(-1));
   dataOffset = wav.GetDataOffset();
+  nativePcm16 = wav.IsNativePcm16Wav();
   return {};
 }
 
@@ -214,8 +214,9 @@ DecentSamplerPresetResult validateZone(DecentSamplerZone &zone,
   }
   std::memcpy(zone.path_, samplePath, std::strlen(samplePath) + 1);
   uint32_t frameCount = 0;
-  auto wavResult = validateSample(zone.path_, frameCount, zone.channelCount_,
-                                  zone.sampleRate_, zone.dataOffset_);
+  auto wavResult =
+      validateSample(zone.path_, frameCount, zone.channelCount_,
+                     zone.sampleRate_, zone.dataOffset_, zone.nativePcm16_);
   if (!wavResult) {
     return wavResult;
   }

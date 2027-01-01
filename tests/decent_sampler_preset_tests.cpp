@@ -248,3 +248,57 @@ TEST_CASE("tinyxml2 XMLPrinter formats 64-bit integer attributes cleanly") {
   CHECK(xml == "<sample u0=\"0\" u64=\"143408\" ubig=\"5000000000\" "
                "i64neg=\"-42\"/>\n");
 }
+
+TEST_CASE("DecentSampler sets nativePcm16_ only for 44.1 kHz 16-bit PCM WAV") {
+  FakeFileSystem fs;
+  FileSystemScope scope(&fs);
+  fs.AddDirectory("/instruments");
+
+  // 44.1 kHz 16-bit PCM WAV (native)
+  addPcm16Wav(fs, "/instruments/native.wav");
+
+  // 48 kHz 16-bit PCM WAV (needs resample)
+  fs.AddFile("/instruments/rate48k.wav");
+  {
+    auto file = fs.Open("/instruments/rate48k.wav", "w");
+    REQUIRE(file);
+    REQUIRE(WavHeaderWriter::WriteHeader(file.get(), 48000, 1, 16));
+    const int16_t samples[] = {0, 4096, -4096, 0};
+    REQUIRE(file->Write(samples, sizeof(int16_t), 4) == sizeof(samples));
+    REQUIRE(WavHeaderWriter::UpdateFileSize(file.get(), 4, 1, 2));
+  }
+
+  // 44.1 kHz 24-bit PCM WAV (needs bit-depth conversion)
+  fs.AddFile("/instruments/depth24.wav");
+  {
+    auto file = fs.Open("/instruments/depth24.wav", "w");
+    REQUIRE(file);
+    REQUIRE(WavHeaderWriter::WriteHeader(file.get(), 44100, 1, 24));
+    const uint8_t bytes[12] = {0, 0, 0, 0, 0, 0x10, 0, 0, 0xF0, 0, 0, 0};
+    REQUIRE(file->Write(bytes, 1, sizeof(bytes)) == sizeof(bytes));
+    REQUIRE(WavHeaderWriter::UpdateFileSize(file.get(), 4, 1, 3));
+  }
+
+  // 44.1 kHz AIFF (container conversion required)
+  addAiff(fs, "/instruments/aiff44k.aif");
+
+  fs.AddFile("/instruments/Formats.dspreset",
+             "<DecentSampler><groups><group>"
+             "<sample path=\"native.wav\" rootNote=\"60\" loNote=\"60\" "
+             "hiNote=\"60\"/>"
+             "<sample path=\"rate48k.wav\" rootNote=\"61\" loNote=\"61\" "
+             "hiNote=\"61\"/>"
+             "<sample path=\"depth24.wav\" rootNote=\"62\" loNote=\"62\" "
+             "hiNote=\"62\"/>"
+             "<sample path=\"aiff44k.aif\" rootNote=\"63\" loNote=\"63\" "
+             "hiNote=\"63\"/>"
+             "</group></groups></DecentSampler>");
+
+  DecentSamplerPreset preset;
+  REQUIRE(LoadDecentSamplerPreset("/instruments/Formats.dspreset", preset));
+  REQUIRE(preset.zoneCount_ == 4);
+  CHECK(preset.zones_[0].nativePcm16_);
+  CHECK_FALSE(preset.zones_[1].nativePcm16_);
+  CHECK_FALSE(preset.zones_[2].nativePcm16_);
+  CHECK_FALSE(preset.zones_[3].nativePcm16_);
+}

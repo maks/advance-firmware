@@ -256,3 +256,82 @@ TEST_CASE("SD Sampler exports and imports its companion WAV and settings") {
   CHECK(incoming.FindVariable(FourCC::SampleInstrumentEnd)->GetInt() == 4);
   CHECK(incoming.GetFrameCount() == 4);
 }
+
+TEST_CASE("MSAMPLER export validates state, handles >255 samples, checks "
+          "space, and rolls back on failure") {
+  FakeFileSystem fs;
+  FsGuard fg(&fs);
+  TestStreamingSamplePool pool;
+  SamplePool *previousPool = SamplePool::GetInstance();
+  SamplePool::Install(&pool);
+  struct PoolGuard {
+    SamplePool *prev;
+    ~PoolGuard() { SamplePool::Install(prev); }
+  } poolGuard{previousPool};
+
+  fs.AddDirectory("/instruments");
+  fs.AddDirectory("/projects");
+  fs.AddDirectory("/projects/Demo");
+  fs.AddDirectory("/projects/Demo/instruments");
+  fs.AddDirectory("/projects/Demo/instruments/BigKit");
+
+  auto writeTinyWav = [&fs](const char *path) {
+    fs.AddFile(path);
+    auto f = fs.Open(path, "w");
+    REQUIRE(f);
+    REQUIRE(WavHeaderWriter::WriteHeader(f.get(), 44100, 1, 16));
+    const int16_t pcm[] = {1000, -1000};
+    REQUIRE(f->Write(pcm, sizeof(int16_t), 2) == sizeof(pcm));
+    REQUIRE(WavHeaderWriter::UpdateFileSize(f.get(), 2, 1, 2));
+  };
+
+  constexpr uint16_t kSampleCount = 270;
+  std::string presetXml = "<DecentSampler><groups><group>";
+  for (uint16_t i = 0; i < kSampleCount; ++i) {
+    char name[20];
+    std::snprintf(name, sizeof(name), "sample%03u.wav", i);
+    std::string fullPath =
+        std::string("/projects/Demo/instruments/BigKit/") + name;
+    writeTinyWav(fullPath.c_str());
+    presetXml += "<sample path=\"";
+    presetXml += name;
+    presetXml += "\" rootNote=\"60\" loNote=\"60\" hiNote=\"60\"/>";
+  }
+  presetXml += "</group></groups></DecentSampler>";
+  const char *presetPath = "/projects/Demo/instruments/BigKit/BigKit.dspreset";
+  fs.AddFile(presetPath, presetXml.c_str());
+
+  PersistencyService *persist = PersistencyService::GetInstance();
+  MSamplerInstrument emptySampler;
+  CHECK(persist->ExportInstrument(&emptySampler, "Empty") == PERSIST_ERROR);
+
+  MSamplerInstrument sampler;
+  REQUIRE(sampler.LoadPreset(presetPath));
+
+  // Invalid leaf names rejected (including ':')
+  CHECK(persist->ExportInstrument(&sampler, "Bad:Name") == PERSIST_ERROR);
+  CHECK(persist->ExportInstrument(&sampler, "Bad/Name") == PERSIST_ERROR);
+  CHECK(persist->ExportInstrument(&sampler, "Bad\\Name") == PERSIST_ERROR);
+  CHECK(persist->ExportInstrument(&sampler, "..") == PERSIST_ERROR);
+
+  // Insufficient free space fails before creating destination directory
+  fs.SetFreeSpaceBytes(1024);
+  CHECK(persist->ExportInstrument(&sampler, "TooBig") == PERSIST_ERROR);
+  CHECK_FALSE(fs.exists("/instruments/TooBig"));
+  fs.SetFreeSpaceBytes(100ULL * 1024ULL * 1024ULL);
+
+  // Full export of >255 WAV files succeeds and copies files past index 255
+  REQUIRE(persist->ExportInstrument(&sampler, "BigKit") == PERSIST_SAVED);
+  CHECK(fs.exists("/instruments/BigKit/BigKit.dspreset"));
+  CHECK(fs.exists("/instruments/BigKit/sample000.wav"));
+  CHECK(fs.exists("/instruments/BigKit/sample255.wav"));
+  CHECK(fs.exists("/instruments/BigKit/sample269.wav"));
+
+  // Existing destination returns PERSIST_EXISTS
+  CHECK(persist->ExportInstrument(&sampler, "BigKit") == PERSIST_EXISTS);
+
+  // CopyFile failure rolls back destination folder
+  fs.FailNext(FakeFileSystemOperationType::CopyFile);
+  CHECK(persist->ExportInstrument(&sampler, "Rollback") == PERSIST_ERROR);
+  CHECK_FALSE(fs.exists("/instruments/Rollback"));
+}

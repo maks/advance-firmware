@@ -31,6 +31,10 @@ public:
   etl::expected<void, WAVEFILE_ERROR> Open(const char *);
   bool IsOpen() const;
   uint32_t GetDataOffset() const { return dataPosition_; }
+  bool IsNativePcm16Wav() const {
+    return !aiff_ && audioFormat_ == 1 && bytePerSample_ == 2 &&
+           sampleRate_ == 44100 && (channelCount_ == 1 || channelCount_ == 2);
+  }
   virtual void *GetSampleBuffer(int note);
   void SetSampleBuffer(short *ptr);
   virtual int GetSize(int note);
