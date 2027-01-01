@@ -17,6 +17,7 @@
 #include "Application/Mixer/MixerService.h"
 #include "Application/Model/Mixer.h"
 #include "Application/Utils/char.h"
+#include "PlayerDucking.h"
 #include "Services/Midi/MidiService.h"
 #include "SyncMaster.h"
 #include "System/Console/Trace.h"
@@ -83,6 +84,14 @@ void PlayerMixer::BindProject(Project *project) {
     lastInstrument_[i] = 0;
     isChannelPlaying_[i] = false;
     notes_[i] = 0xFF;
+  }
+
+  ResetDuckingEnvelopes();
+}
+
+void PlayerMixer::ResetDuckingEnvelopes() {
+  for (int i = 0; i < SONG_CHANNEL_COUNT; i++) {
+    channel_[i]->ResetDuck();
   }
 }
 
@@ -166,6 +175,25 @@ void PlayerMixer::StartInstrument(int channel, I_Instrument *instrument,
   channel_[channel]->StartInstrument(instrument, note, mode, velocity);
   lastInstrument_[channel] = instrument;
   notes_[channel] = note;
+
+  // Note-triggered ducking: a successful new note or retrigger on this
+  // channel starts the duck envelope of every channel configured to listen
+  // to it. Triggering is independent of render order and of mute state, so
+  // pattern timing stays deterministic.
+  if (project_ == nullptr) {
+    return;
+  }
+
+  int targetChannels[SONG_CHANNEL_COUNT];
+  int depths[SONG_CHANNEL_COUNT];
+  int releaseMs[SONG_CHANNEL_COUNT];
+  const int targetCount = PlayerDucking::ResolveTargets(
+      *project_, instrument, channel, mode, targetChannels, depths, releaseMs);
+  for (int i = 0; i < targetCount; ++i) {
+    channel_[targetChannels[i]]->TriggerDuck(
+        depths[i] / static_cast<float>(Project::DuckDepthMaximum),
+        static_cast<float>(releaseMs[i]));
+  }
 };
 
 void PlayerMixer::ReleaseChannel(int channel) {
@@ -220,6 +248,7 @@ void PlayerMixer::Panic() {
   for (int i = 0; i < SONG_CHANNEL_COUNT; ++i) {
     StopChannel(i);
   }
+  ResetDuckingEnvelopes();
   MixerService::GetInstance()->ClearOutputEffectTailsLocked();
 }
 
@@ -286,6 +315,7 @@ void PlayerMixer::OnPlayerStart(MixerServiceMode msmMode) {
 void PlayerMixer::OnPlayerStop() {
   MixerService *ms = MixerService::GetInstance();
   ms->OnPlayerStop();
+  ResetDuckingEnvelopes();
 }
 
 static char noteBuffer[5];

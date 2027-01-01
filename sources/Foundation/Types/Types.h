@@ -477,6 +477,34 @@ struct FourCC {
     VarChorusFlangerRate,
     VarChorusFlangerDepth,
     VarChorusFlangerFeedback,
+    // Note-triggered ducking settings: per target channel, the source
+    // channel that retriggers the duck, the duck depth, and the release
+    // time. Groups are contiguous for range checks; append-only, never
+    // renumber existing persisted IDs.
+    VarChannel1DuckSource,
+    VarChannel2DuckSource,
+    VarChannel3DuckSource,
+    VarChannel4DuckSource,
+    VarChannel5DuckSource,
+    VarChannel6DuckSource,
+    VarChannel7DuckSource,
+    VarChannel8DuckSource,
+    VarChannel1DuckDepth,
+    VarChannel2DuckDepth,
+    VarChannel3DuckDepth,
+    VarChannel4DuckDepth,
+    VarChannel5DuckDepth,
+    VarChannel6DuckDepth,
+    VarChannel7DuckDepth,
+    VarChannel8DuckDepth,
+    VarChannel1DuckRelease,
+    VarChannel2DuckRelease,
+    VarChannel3DuckRelease,
+    VarChannel4DuckRelease,
+    VarChannel5DuckRelease,
+    VarChannel6DuckRelease,
+    VarChannel7DuckRelease,
+    VarChannel8DuckRelease,
   };
   ETL_DECLARE_ENUM_TYPE(FourCC, uint16_t)
   // Not all enums need reflection. Only cases where we need reflection is the
@@ -768,6 +796,31 @@ struct FourCC {
   ETL_ENUM_TYPE(picoSwarmInstrumentTable, "table")
   ETL_ENUM_TYPE(picoSwarmInstrumentTableAutomation, "table automation")
 
+  ETL_ENUM_TYPE(VarChannel1DuckSource, "ducksrc1")
+  ETL_ENUM_TYPE(VarChannel2DuckSource, "ducksrc2")
+  ETL_ENUM_TYPE(VarChannel3DuckSource, "ducksrc3")
+  ETL_ENUM_TYPE(VarChannel4DuckSource, "ducksrc4")
+  ETL_ENUM_TYPE(VarChannel5DuckSource, "ducksrc5")
+  ETL_ENUM_TYPE(VarChannel6DuckSource, "ducksrc6")
+  ETL_ENUM_TYPE(VarChannel7DuckSource, "ducksrc7")
+  ETL_ENUM_TYPE(VarChannel8DuckSource, "ducksrc8")
+  ETL_ENUM_TYPE(VarChannel1DuckDepth, "duckdep1")
+  ETL_ENUM_TYPE(VarChannel2DuckDepth, "duckdep2")
+  ETL_ENUM_TYPE(VarChannel3DuckDepth, "duckdep3")
+  ETL_ENUM_TYPE(VarChannel4DuckDepth, "duckdep4")
+  ETL_ENUM_TYPE(VarChannel5DuckDepth, "duckdep5")
+  ETL_ENUM_TYPE(VarChannel6DuckDepth, "duckdep6")
+  ETL_ENUM_TYPE(VarChannel7DuckDepth, "duckdep7")
+  ETL_ENUM_TYPE(VarChannel8DuckDepth, "duckdep8")
+  ETL_ENUM_TYPE(VarChannel1DuckRelease, "duckrel1")
+  ETL_ENUM_TYPE(VarChannel2DuckRelease, "duckrel2")
+  ETL_ENUM_TYPE(VarChannel3DuckRelease, "duckrel3")
+  ETL_ENUM_TYPE(VarChannel4DuckRelease, "duckrel4")
+  ETL_ENUM_TYPE(VarChannel5DuckRelease, "duckrel5")
+  ETL_ENUM_TYPE(VarChannel6DuckRelease, "duckrel6")
+  ETL_ENUM_TYPE(VarChannel7DuckRelease, "duckrel7")
+  ETL_ENUM_TYPE(VarChannel8DuckRelease, "duckrel8")
+
   ETL_ENUM_TYPE(Default, "   ")
   ETL_END_ENUM_TYPE
 };
@@ -783,6 +836,14 @@ static_assert(FourCC::VarChannel8FX4Send == FourCC::VarChannel1FX1Send + 31,
               "Channel FX send IDs must remain contiguous");
 static_assert(FourCC::VarFX4Volume == FourCC::VarFX1Volume + 3,
               "FX return volume IDs must remain contiguous");
+static_assert(FourCC::VarChannel8DuckSource ==
+                  FourCC::VarChannel1DuckSource + 7,
+              "Ducking source IDs must remain contiguous");
+static_assert(FourCC::VarChannel8DuckDepth == FourCC::VarChannel1DuckDepth + 7,
+              "Ducking depth IDs must remain contiguous");
+static_assert(FourCC::VarChannel8DuckRelease ==
+                  FourCC::VarChannel1DuckRelease + 7,
+              "Ducking release IDs must remain contiguous");
 typedef unsigned short ushort;
 typedef unsigned int uint;
 typedef unsigned char uchar;

@@ -18,6 +18,7 @@
 #include "Application/Instruments/I_Instrument.h"
 #include "Application/Mixer/MixBus.h"
 #include "AudioVoice.h"
+#include "DuckingEnvelope.h"
 #include "Services/Audio/AudioModule.h"
 
 class PlayerChannel : public AudioModule {
@@ -37,6 +38,18 @@ public:
   void SetMixBus(int i);
   void Reset();
 
+  // Starts the note-triggered duck envelope. depth01 is the fraction of
+  // gain removed (0-1) and releaseMs the time back to unity in milliseconds.
+  // Triggering again restarts the attack from the current gain, so retriggers
+  // are click-free.
+  void TriggerDuck(float depth01, float releaseMs) {
+    duckingEnvelope_.Trigger(depth01, releaseMs);
+  }
+
+  // Returns the duck envelope to unity; used on project load, panic, and
+  // player stop.
+  void ResetDuck() { duckingEnvelope_.Reset(); }
+
 private:
   int index_;
   AudioVoice voice_;
@@ -44,6 +57,7 @@ private:
   bool muted_;
   int busIndex_;
   MixBus *mixBus_;
+  DuckingEnvelope duckingEnvelope_;
 };
 
 #endif

@@ -100,10 +100,16 @@ bool PlayerChannel::Render(AudioSample *buffer, int samplecount) {
   if (midiInstrument_) {
     bool tableSlice = SyncMaster::GetInstance()->TableSlice();
     midiInstrument_->Render(index_, buffer, samplecount, tableSlice);
+    // MIDI instruments are control-only here; keep the duck envelope moving
+    // without touching the buffer.
+    duckingEnvelope_.Advance(samplecount);
     return false;
   }
 
   if (!voice_.GetInstrument()) {
+    // Advance the envelope while the channel is silent so a later note does
+    // not inherit a stale gain.
+    duckingEnvelope_.Advance(samplecount);
     return false;
   }
 
@@ -111,6 +117,7 @@ bool PlayerChannel::Render(AudioSample *buffer, int samplecount) {
   bool status = voice_.Render(buffer, samplecount, tableSlice);
 
   if (!status || muted_) {
+    duckingEnvelope_.Advance(samplecount);
     return false;
   }
 
@@ -118,6 +125,7 @@ bool PlayerChannel::Render(AudioSample *buffer, int samplecount) {
       MixerService::GetInstance()->GetChannelRouting(index_);
 
   if (routing.channelGain == kAudioSampleZero) {
+    duckingEnvelope_.Advance(samplecount);
     return false;
   }
 
@@ -134,6 +142,11 @@ bool PlayerChannel::Render(AudioSample *buffer, int samplecount) {
   const int count = samplecount * 2;
   ScopedDWTProfile outputProfile(
       GetVoiceProfileStats(VoiceProfileComponent::WetDry, profileChannel));
+
+  // Note-triggered ducking: duck the buffer before the wet/dry routing so
+  // both the dry output and the FX sends (which read from this buffer) are
+  // ducked. No-op while the envelope is idle.
+  duckingEnvelope_.Process(buffer, samplecount);
 
   // FX sends are post-fader aux sends: source already includes the voice
   // render chain, including insert stages, and sendGain already includes the

@@ -27,29 +27,35 @@ constexpr int MixerStripX = 5 + MixerStripShift;
 constexpr int MixerStripStride = 3;
 // VU meters grow upwards from a baseline at (anchorY + height - 1). The strip
 // labels sit one row below the baseline and the VOL field one row below that.
-// The meters leave room for the permanent FX send rows and the line input row
-// above the bottom map.
-constexpr int MixerVuMeterHeight = 7;
-constexpr int MixerStripLabelY = 7;
-constexpr int MixerFieldBaseY = 8;
+// The four-row meters leave room for the FX send rows, the ducking rows and
+// the line input row above the bottom map.
+constexpr int MixerVuMeterHeight = 4;
+constexpr int MixerStripLabelY = 4;
+constexpr int MixerFieldBaseY = 5;
 constexpr int MixerRowLabelX = 0;
 constexpr int MixerMasterStripIndex = SONG_CHANNEL_COUNT;
 constexpr int MixerMasterVuXOffset =
     MixerMasterStripIndex * MixerStripStride + MixerStripShift;
 constexpr int MixerVolumeRow = 0;
 constexpr int MixerFirstEffectRow = 1;
-// The live line input sits below the sends and only ever occupies the channel
-// 01 column. Its meter grows upwards from one row under the channel meters, and
-// the level value goes underneath it, on the last row of the body.
-constexpr int MixerLineInRow = 4;
-constexpr int MixerLineInVuRows = 4;
-constexpr int MixerLineInVuBaseY = MixerFieldBaseY + MixerVuMeterHeight;
-constexpr int MixerLineInValueY = MixerLineInVuBaseY + 1;
 // Keep FX1 available in the model while hiding its Mixer row.
 constexpr int MixerFirstVisibleEffectIndex = kOutputEffectChorusFlangerIndex;
 constexpr int MixerVisibleEffectCount =
     OUTPUT_EFFECT_COUNT - MixerFirstVisibleEffectIndex;
 constexpr int MixerEffectRowEnd = MixerFirstEffectRow + MixerVisibleEffectCount;
+// Note-triggered ducking rows (source, depth, release) sit directly under the
+// effect sends. The count must match MixerView::MixerDuckRowCount.
+constexpr int MixerDuckRows = 3;
+constexpr int MixerFirstDuckRow = MixerEffectRowEnd;
+constexpr int MixerLastDuckRow = MixerFirstDuckRow + MixerDuckRows;
+// The live line input sits below the ducking rows and only ever occupies the
+// channel 01 column. Its meter grows upwards from one row under the ducking
+// rows, and the level value goes underneath it, on the last row of the body.
+constexpr int MixerLineInRow = MixerLastDuckRow;
+constexpr int MixerLineInVuRows = 4;
+constexpr int MixerLineInVuBaseY =
+    MixerFieldBaseY + MixerLastDuckRow + MixerLineInVuRows - 1;
+constexpr int MixerLineInValueY = MixerLineInVuBaseY + 1;
 
 int GetMixerStripX(int strip) { return MixerStripX + strip * MixerStripStride; }
 
@@ -102,6 +108,37 @@ FourCC GetChannelSendFourCC(int channel, int fx) {
   }
 }
 
+// The ducking rows read three variables per channel: the source channel to
+// listen to (param 0), the duck depth (param 1) and the release time (param 2).
+FourCC GetChannelDuckFourCC(int channel, int param) {
+  switch (param) {
+  case 0: {
+    static const FourCC ids[] = {
+        FourCC::VarChannel1DuckSource, FourCC::VarChannel2DuckSource,
+        FourCC::VarChannel3DuckSource, FourCC::VarChannel4DuckSource,
+        FourCC::VarChannel5DuckSource, FourCC::VarChannel6DuckSource,
+        FourCC::VarChannel7DuckSource, FourCC::VarChannel8DuckSource};
+    return ids[channel];
+  }
+  case 1: {
+    static const FourCC ids[] = {
+        FourCC::VarChannel1DuckDepth, FourCC::VarChannel2DuckDepth,
+        FourCC::VarChannel3DuckDepth, FourCC::VarChannel4DuckDepth,
+        FourCC::VarChannel5DuckDepth, FourCC::VarChannel6DuckDepth,
+        FourCC::VarChannel7DuckDepth, FourCC::VarChannel8DuckDepth};
+    return ids[channel];
+  }
+  default: {
+    static const FourCC ids[] = {
+        FourCC::VarChannel1DuckRelease, FourCC::VarChannel2DuckRelease,
+        FourCC::VarChannel3DuckRelease, FourCC::VarChannel4DuckRelease,
+        FourCC::VarChannel5DuckRelease, FourCC::VarChannel6DuckRelease,
+        FourCC::VarChannel7DuckRelease, FourCC::VarChannel8DuckRelease};
+    return ids[channel];
+  }
+  }
+}
+
 int GetEffectIndexForMixerRow(int row) {
   if (row >= MixerFirstEffectRow && row < MixerEffectRowEnd) {
     return MixerFirstVisibleEffectIndex + row - MixerFirstEffectRow;
@@ -141,6 +178,7 @@ void MixerView::Reset() {
   fieldList_.clear();
   channelVolumeFields_.clear();
   channelSendFields_.clear();
+  channelDuckFields_.clear();
   fxReturnFields_.clear();
   masterVolumeField_.clear();
   lineInMixField_.clear();
@@ -370,6 +408,7 @@ void MixerView::initMixerFields() {
 
   channelVolumeFields_.clear();
   channelSendFields_.clear();
+  channelDuckFields_.clear();
   fxReturnFields_.clear();
   masterVolumeField_.clear();
   lineInMixField_.clear();
@@ -398,6 +437,36 @@ void MixerView::initMixerFields() {
         fieldGrid_[channel][row] = field;
         fieldList_.insert(fieldList_.end(), field);
       }
+    }
+
+    // The note-triggered ducking rows sit under the effect sends: which
+    // channel's notes duck this channel, how deep the gain drops, and how
+    // fast it returns to unity. ENTER plus an arrow key adjusts the value.
+    for (int param = 0; param < MixerDuckRows; ++param) {
+      const int row = MixerFirstDuckRow + param;
+      GUIPoint duckPos(GetMixerStripX(channel), MixerFieldBaseY + row);
+      Variable *duck =
+          project->FindVariable(GetChannelDuckFourCC(channel, param));
+      if (!duck) {
+        continue;
+      }
+      switch (param) {
+      case 0: // source channel: 0 = off, otherwise a 1-based channel number
+        channelDuckFields_.emplace_back(duckPos, *duck, "%2.2X", 0,
+                                        SONG_CHANNEL_COUNT, 1, 1);
+        break;
+      case 1: // duck depth, percent of gain removed
+        channelDuckFields_.emplace_back(duckPos, *duck, "%2.2X", 0,
+                                        Project::DuckDepthMaximum, 1, 10);
+        break;
+      default: // release time, in 10ms units (0-100 == 0-1000ms)
+        channelDuckFields_.emplace_back(duckPos, *duck, "%2.2X", 0,
+                                        Project::DuckReleaseMaximum, 1, 5);
+        break;
+      }
+      UIField *field = &(*channelDuckFields_.rbegin());
+      fieldGrid_[channel][row] = field;
+      fieldList_.insert(fieldList_.end(), field);
     }
   }
 
@@ -451,6 +520,10 @@ void MixerView::drawMixerLabels(Player *player, GUITextProperties props) {
       CopyShortName("VOL", rowLabel);
     } else if (row == MixerLineInRow) {
       CopyShortName("LIN", rowLabel);
+    } else if (row >= MixerFirstDuckRow && row < MixerLastDuckRow) {
+      static const char *const duckLabels[MixerDuckRows] = {"SRC", "DEP",
+                                                            "REL"};
+      CopyShortName(duckLabels[row - MixerFirstDuckRow], rowLabel);
     } else {
       CopyShortName(
           GetOutputEffectShortNameForSlot(GetEffectIndexForMixerRow(row)),
