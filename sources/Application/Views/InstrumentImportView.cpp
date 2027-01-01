@@ -339,30 +339,9 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
     return false;
   }
 
-  // Project exports use numbered, already converted 44.1 kHz WAV files.
+  // Copy already-native 44.1 kHz 16-bit PCM WAV files directly and only run
+  // the sample converter for files that actually need conversion.
   FileSystemPath::PathString &tempPath = dsImportScratch.tempPath;
-  bool convertedProjectPreset = true;
-  for (uint16_t i = 0; i < importPreset.zoneCount_; ++i) {
-    uint16_t fileIndex = i;
-    for (uint16_t previous = 0; previous < i; ++previous) {
-      if (std::strcmp(importPreset.zones_[i].path_,
-                      importPreset.zones_[previous].path_) == 0) {
-        fileIndex = previous;
-        break;
-      }
-    }
-    char expectedName[20];
-    npf_snprintf(expectedName, sizeof(expectedName), "sample%03u.wav",
-                 fileIndex);
-    tempPath.clear();
-    if (importPreset.zones_[i].sampleRate_ != 44100 ||
-        !FileSystemPath::BaseName(importPreset.zones_[i].path_, tempPath) ||
-        tempPath != expectedName) {
-      convertedProjectPreset = false;
-      break;
-    }
-  }
-
   SamplePool *pool = SamplePool::GetInstance();
   for (uint16_t i = 0; i < importPreset.zoneCount_; ++i) {
     uint16_t duplicateOf = i;
@@ -378,6 +357,7 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
           dsImportScratch.convertedFrames[duplicateOf];
       continue;
     }
+    const bool copyDirectly = importPreset.zones_[i].nativePcm16_;
     char fileName[20];
     npf_snprintf(fileName, sizeof(fileName), "sample%03u.wav", i);
     tempPath.clear();
@@ -387,10 +367,10 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
     } else if (!FileSystemPath::IsAbsolutePath(importPreset.zones_[i].path_) ||
                std::strlen(importPreset.zones_[i].path_) >= PFILENAME_SIZE) {
       conversionError = SampleConversionErrorCode::InvalidSourcePath;
-    } else if (convertedProjectPreset &&
+    } else if (copyDirectly &&
                !fs->CopyFile(importPreset.zones_[i].path_, tempPath.c_str())) {
       conversionError = SampleConversionErrorCode::InvalidOutputPath;
-    } else if (!convertedProjectPreset &&
+    } else if (!copyDirectly &&
                !pool->ConvertSampleFile(importPreset.zones_[i].path_,
                                         tempPath.c_str(), conversionError)) {
       // The converter sets the specific failure code.
@@ -400,11 +380,16 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
       if (importPreset.zones_[i].endFrame_ != 0 &&
           importPreset.zones_[i].endFrame_ <
               importPreset.zones_[i].frameCount_) {
-        WavFile convertedWav;
-        if (convertedWav.Open(tempPath.c_str()) &&
-            convertedWav.GetSize(-1) > 0) {
+        if (copyDirectly) {
           dsImportScratch.convertedFrames[i] =
-              static_cast<uint32_t>(convertedWav.GetSize(-1));
+              importPreset.zones_[i].frameCount_;
+        } else {
+          WavFile convertedWav;
+          if (convertedWav.Open(tempPath.c_str()) &&
+              convertedWav.GetSize(-1) > 0) {
+            dsImportScratch.convertedFrames[i] =
+                static_cast<uint32_t>(convertedWav.GetSize(-1));
+          }
         }
       }
       InstrumentTransferProgress::Update(i + 1, importPreset.zoneCount_);
@@ -735,6 +720,7 @@ void InstrumentImportView::DrawView() {
                                : "Import Instrument"));
 
   GUITextProperties props;
+  drawTitlebar(TEXT_REGION_HEADER, props);
 
   SetColor(CD_NORMAL);
 
@@ -1257,7 +1243,20 @@ void InstrumentImportView::setCurrentFolder(FileSystem *fs, const char *name) {
           : ((dslibraryPresetChooser_ || mode_ == Mode::ProjectPreset)
                  ? ".dspreset"
                  : nullptr);
+  const auto isImportableInstrumentFile = [](const char *fileName) {
+    if (fileName == nullptr) {
+      return false;
+    }
+    const char *ext = std::strrchr(fileName, '.');
+    if (ext == nullptr) {
+      return false;
+    }
+    return strcasecmp(ext, INSTRUMENT_FILE_EXTENSION) == 0 ||
+           strcasecmp(ext, ".dspreset") == 0 ||
+           strcasecmp(ext, ".dslibrary") == 0;
+  };
   bool listed = false;
+  bool truncated = false;
   if (dslibraryPresetChooser_) {
     dslibraryPageEntries.clear();
     listed =
@@ -1266,11 +1265,44 @@ void InstrumentImportView::setCurrentFolder(FileSystem *fs, const char *name) {
     for (const auto &entry : dslibraryPageEntries) {
       fileEntries_.push_back(entry);
     }
+    truncated = isDirectoryListTruncated(fs);
+  } else if (!importingDx7Patch && mode_ == Mode::Instrument) {
+    // Page through the directory and keep only folders and importable
+    // instrument files so exported MSampler folders with >255 sampleNNN.wav
+    // files do not truncate or hide their .dspreset entry.
+    listingTotal_ = 0;
+    size_t pageOffset = 0;
+    size_t pageTotal = 0;
+    listed = true;
+    do {
+      dslibraryPageEntries.clear();
+      if (!fs->ListDirectoryPage(nextDir.c_str(), &dslibraryPageEntries,
+                                 nullptr, false, false, pageOffset,
+                                 pageTotal)) {
+        listed = false;
+        break;
+      }
+      for (const auto &entry : dslibraryPageEntries) {
+        if (entry.type != PFT_DIR &&
+            !isImportableInstrumentFile(entry.name.c_str())) {
+          continue;
+        }
+        if (fileEntries_.full()) {
+          truncated = true;
+          break;
+        }
+        fileEntries_.push_back(entry);
+      }
+      if (truncated || dslibraryPageEntries.empty()) {
+        break;
+      }
+      pageOffset += dslibraryPageEntries.size();
+    } while (pageOffset < pageTotal);
   } else {
     listingTotal_ = 0;
     listed = fs->ListDirectory(nextDir.c_str(), &fileEntries_, filter, false);
+    truncated = isDirectoryListTruncated(fs);
   }
-  const bool truncated = isDirectoryListTruncated(fs);
   if (!listed && !truncated) {
     Trace::Error("INSTRUMENTIMPORT: Failed to list %s", nextDir.c_str());
     return;

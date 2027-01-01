@@ -2346,6 +2346,14 @@ void InstrumentView::handleInstrumentExport() {
   } else {
     // Export the instrument using the name field
     if (instrument->GetType() == IT_MSAMPLER) {
+      auto *sampler = static_cast<MSamplerInstrument *>(instrument);
+      if (sampler->IsEmpty()) {
+        MessageBox *mb = MessageBox::Create(*this, "No preset loaded", MBBF_OK);
+        DoModal(mb, ModalViewCallback::create<
+                        InstrumentView, &InstrumentView::onSimpleModalDismiss>(
+                        *this));
+        return;
+      }
       InstrumentTransferProgress::Begin(*this, "Exporting instrument");
     }
     PersistencyResult result =

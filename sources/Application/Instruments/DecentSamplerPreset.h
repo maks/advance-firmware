@@ -23,6 +23,7 @@ struct DecentSamplerZone {
   uint32_t endFrame_; // exclusive; zero means end of file
   uint32_t attackOffset_;
   uint32_t attackFrames_;
+  bool nativePcm16_;
 };
 
 struct DecentSamplerPreset {

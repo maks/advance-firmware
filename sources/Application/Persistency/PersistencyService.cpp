@@ -26,7 +26,9 @@
 #include "System/FileSystem/PathUtils.h"
 #include "System/io/Status.h"
 #include <cstring>
+#include <limits>
 #include <new>
+#include <strings.h>
 
 #define PROJECT_STATE_FILE "/.current"
 #define MAX_DELETE_DEPTH 3
@@ -53,6 +55,148 @@ PersistencyFileEntries &GetPersistencyFileEntries() {
     entries = new (persistencyFileEntriesBuffer) PersistencyFileEntries();
   }
   return *entries;
+}
+
+#if defined(HOST_TEST)
+#define MSAMPLER_EXPORT_SCRATCH_ATTRIBUTES __attribute__((aligned(32)))
+#else
+#define MSAMPLER_EXPORT_SCRATCH_ATTRIBUTES                                     \
+  __attribute__((section(".RAM_EXT"))) __attribute__((aligned(32)))
+#endif
+
+struct MSamplerExportScratch {
+  FileSystemPath::PathString sourceDir;
+  FileSystemPath::PathString destination;
+  FileSystemPath::PathString source;
+  FileSystemPath::PathString target;
+  etl::string<MAX_INSTRUMENT_FILENAME_LENGTH + 16> presetName;
+};
+
+alignas(MSamplerExportScratch) static unsigned char msamplerExportScratchBuffer
+    [sizeof(MSamplerExportScratch)] MSAMPLER_EXPORT_SCRATCH_ATTRIBUTES;
+#undef MSAMPLER_EXPORT_SCRATCH_ATTRIBUTES
+
+MSamplerExportScratch &GetMSamplerExportScratch() {
+  static MSamplerExportScratch *scratch = nullptr;
+  if (scratch == nullptr) {
+    scratch = new (msamplerExportScratchBuffer) MSamplerExportScratch();
+  }
+  return *scratch;
+}
+
+bool HasWavExtension(const char *fileName) {
+  if (fileName == nullptr) {
+    return false;
+  }
+  const char *ext = std::strrchr(fileName, '.');
+  return ext != nullptr && strcasecmp(ext, ".wav") == 0;
+}
+
+__attribute__((noinline)) PersistencyResult ExportMSamplerInstrument(
+    FileSystem *fs, MSamplerInstrument *sampler,
+    const etl::string<MAX_INSTRUMENT_NAME_LENGTH> &name,
+    etl::vector<FileSystemEntry, MAX_FILE_INDEX_SIZE> &fileEntries,
+    bool &createdDestination) {
+  createdDestination = false;
+  const char *presetPath = sampler->GetPresetPath();
+  if (presetPath == nullptr || presetPath[0] == '\0' ||
+      !FileSystemPath::IsValidLeafName(name.c_str(),
+                                       MAX_INSTRUMENT_NAME_LENGTH)) {
+    return PERSIST_ERROR;
+  }
+
+  auto &scratch = GetMSamplerExportScratch();
+  if (!FileSystemPath::DirName(presetPath, scratch.sourceDir) ||
+      !FileSystemPath::JoinPath(INSTRUMENTS_DIR, name.c_str(),
+                                scratch.destination)) {
+    return PERSIST_ERROR;
+  }
+  if (fs->exists(scratch.destination.c_str())) {
+    return PERSIST_EXISTS;
+  }
+
+  // First pass: page through sourceDir to count WAV files and estimate space.
+  uint32_t sampleTotal = 0;
+  uint64_t requiredBytes = 1024ULL * 1024ULL;
+  size_t pageOffset = 0;
+  size_t pageTotal = 0;
+  do {
+    fileEntries.clear();
+    if (!fs->ListDirectoryPage(scratch.sourceDir.c_str(), &fileEntries, ".wav",
+                               false, false, pageOffset, pageTotal)) {
+      return PERSIST_ERROR;
+    }
+    for (const auto &entry : fileEntries) {
+      if (entry.type != PFT_FILE || !HasWavExtension(entry.name.c_str())) {
+        continue;
+      }
+      if (entry.size > std::numeric_limits<uint64_t>::max() - requiredBytes) {
+        return PERSIST_ERROR;
+      }
+      requiredBytes += entry.size;
+      ++sampleTotal;
+    }
+    if (fileEntries.empty()) {
+      break;
+    }
+    pageOffset += fileEntries.size();
+  } while (pageOffset < pageTotal);
+
+  uint64_t freeBytes = 0;
+  if (fs->GetFreeSpaceBytes(INSTRUMENTS_DIR, freeBytes) &&
+      freeBytes < requiredBytes) {
+    return PERSIST_ERROR;
+  }
+
+  if (!fs->makeDir(scratch.destination.c_str(), false)) {
+    return PERSIST_ERROR;
+  }
+  createdDestination = true;
+
+  scratch.presetName = name.c_str();
+  scratch.presetName.append(".dspreset");
+  bool ok =
+      !scratch.presetName.is_truncated() &&
+      FileSystemPath::JoinPath(scratch.destination.c_str(),
+                               scratch.presetName.c_str(), scratch.target) &&
+      fs->CopyFile(presetPath, scratch.target.c_str());
+
+  // Second pass: copy every WAV file in sourceDir using paged listing so >255
+  // zones are copied completely without 1,024 fs->exists() probes.
+  uint32_t copied = 0;
+  pageOffset = 0;
+  pageTotal = 0;
+  while (ok) {
+    fileEntries.clear();
+    if (!fs->ListDirectoryPage(scratch.sourceDir.c_str(), &fileEntries, ".wav",
+                               false, false, pageOffset, pageTotal)) {
+      ok = false;
+      break;
+    }
+    for (const auto &entry : fileEntries) {
+      if (entry.type != PFT_FILE || !HasWavExtension(entry.name.c_str())) {
+        continue;
+      }
+      ok = FileSystemPath::JoinPath(scratch.sourceDir.c_str(),
+                                    entry.name.c_str(), scratch.source) &&
+           FileSystemPath::JoinPath(scratch.destination.c_str(),
+                                    entry.name.c_str(), scratch.target) &&
+           fs->CopyFile(scratch.source.c_str(), scratch.target.c_str());
+      if (!ok) {
+        break;
+      }
+      InstrumentTransferProgress::Update(++copied, sampleTotal);
+    }
+    if (!ok || fileEntries.empty()) {
+      break;
+    }
+    pageOffset += fileEntries.size();
+    if (pageOffset >= pageTotal) {
+      break;
+    }
+  }
+
+  return ok ? PERSIST_SAVED : PERSIST_ERROR;
 }
 
 bool ValidProjectName(const char *projectName) {
@@ -792,52 +936,13 @@ PersistencyResult PersistencyService::ExportInstrument(
 
   if (instrument && instrument->GetType() == IT_MSAMPLER) {
     auto *sampler = static_cast<MSamplerInstrument *>(instrument);
-    FileSystemPath::PathString sourceDir, destination, source, target;
-    if (name.empty() || name == "." || name == ".." ||
-        std::strchr(name.c_str(), '/') || std::strchr(name.c_str(), '\\') ||
-        !FileSystemPath::DirName(sampler->GetPresetPath(), sourceDir) ||
-        !FileSystemPath::JoinPath(INSTRUMENTS_DIR, name.c_str(), destination)) {
-      return PERSIST_ERROR;
+    bool createdDestination = false;
+    const PersistencyResult result = ExportMSamplerInstrument(
+        fs, sampler, name, fileEntries_, createdDestination);
+    if (result != PERSIST_SAVED && createdDestination) {
+      DeleteDirectoryTree_(GetMSamplerExportScratch().destination.c_str(), 0);
     }
-    if (fs->exists(destination.c_str())) {
-      return PERSIST_EXISTS;
-    }
-    if (!fs->makeDir(destination.c_str(), false)) {
-      return PERSIST_ERROR;
-    }
-    etl::string<MAX_INSTRUMENT_FILENAME_LENGTH + 16> presetName(name.c_str());
-    presetName.append(".dspreset");
-    bool ok = !presetName.is_truncated() &&
-              FileSystemPath::JoinPath(destination.c_str(), presetName.c_str(),
-                                       target) &&
-              fs->CopyFile(sampler->GetPresetPath(), target.c_str());
-    uint32_t sampleTotal = 0;
-    for (uint16_t index = 0; ok && index < DecentSamplerPreset::MaxZones;
-         ++index) {
-      char sampleName[20];
-      npf_snprintf(sampleName, sizeof(sampleName), "sample%03u.wav", index);
-      if (FileSystemPath::JoinPath(sourceDir.c_str(), sampleName, source) &&
-          fs->exists(source.c_str()))
-        ++sampleTotal;
-    }
-    uint32_t copied = 0;
-    for (uint16_t index = 0; ok && index < DecentSamplerPreset::MaxZones;
-         ++index) {
-      char sampleName[20];
-      npf_snprintf(sampleName, sizeof(sampleName), "sample%03u.wav", index);
-      ok = FileSystemPath::JoinPath(sourceDir.c_str(), sampleName, source) &&
-           FileSystemPath::JoinPath(destination.c_str(), sampleName, target);
-      if (ok && fs->exists(source.c_str())) {
-        ok = fs->CopyFile(source.c_str(), target.c_str());
-        if (ok)
-          InstrumentTransferProgress::Update(++copied, sampleTotal);
-      }
-    }
-    if (!ok) {
-      DeleteDirectoryTree_(destination.c_str(), 0);
-      return PERSIST_ERROR;
-    }
-    return PERSIST_SAVED;
+    return result;
   }
 
   if (instrument && instrument->GetType() == IT_SD_SAMPLER) {
