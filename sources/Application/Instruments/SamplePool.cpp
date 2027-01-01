@@ -367,15 +367,27 @@ bool SamplePool::RenameLoadedSample(
 #define IMPORT_CHUNK_SIZE 512
 static constexpr int32_t kImportInputSamples =
     IMPORT_CHUNK_SIZE / static_cast<int32_t>(sizeof(int16_t));
-// TODO (democloid): This output capacity comes from SRC_MAX_RATIO in the
-// bundled sample-rate converter. Separate the up/down limits or move these
-// import-only buffers to another memory region so high-rate downsampling does
-// not consume unnecessary main RAM.
+// The output capacity comes from SRC_MAX_RATIO in the bundled sample-rate
+// converter, so downsampling needs an output buffer far larger than the
+// input chunk. Only the import path ever touches these buffers, so they are
+// placed in D2 SRAM to keep them out of the tight main RAM region. TODO
+// (democloid): separating the up/down SRC limits remains an option to shrink
+// the output buffer further.
 static constexpr int32_t kImportMaxOutputSamples =
     (kImportInputSamples * SRC_MAX_RATIO) + 8;
+
+#if defined(ADV) && !defined(HOST_TEST) && !defined(WASM)
+__attribute__((aligned(32))) __attribute__((
+    section(".RAM_D2"))) static float importResampleIn_[kImportInputSamples];
+__attribute__((aligned(32))) __attribute__((section(
+    ".RAM_D2"))) static float importResampleOut_[kImportMaxOutputSamples];
+__attribute__((aligned(32))) __attribute__((section(".RAM_D2"))) static int16_t
+    importResampleOutInt16_[kImportMaxOutputSamples];
+#else
 static float importResampleIn_[kImportInputSamples];
 static float importResampleOut_[kImportMaxOutputSamples];
 static int16_t importResampleOutInt16_[kImportMaxOutputSamples];
+#endif
 
 bool SamplePool::GetProjectSampleFilename(
     const char *sourcePath,
