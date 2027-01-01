@@ -223,10 +223,9 @@ struct AppWindowViews {
         instrumentView(w, &viewData), voiceView(w, &viewData),
         tableView(w, &viewData), grooveView(w, &viewData),
         selectProjectView(w, &viewData), mixerView(w, &viewData),
-        masterEffectsView(w, &viewData),
-        sampleEditorView(w, &viewData), sampleSlicesView(w, &viewData),
-        recordView(w, &viewData), nullView(w, &viewData),
-        creditsView(w, &viewData) {}
+        masterEffectsView(w, &viewData), sampleEditorView(w, &viewData),
+        sampleSlicesView(w, &viewData), recordView(w, &viewData),
+        nullView(w, &viewData), creditsView(w, &viewData) {}
 };
 
 void AppWindow::defineColor(FourCC colorCode, GUIColor &color,
