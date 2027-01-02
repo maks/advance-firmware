@@ -32,7 +32,15 @@ static_assert(sizeof(FSIZE_t) == sizeof(uint64_t),
 static_assert(sizeof(LBA_t) == sizeof(uint32_t),
               "Advance cards in scope require 32-bit LBAs");
 
-static etl::pool<PI_File, FF_FS_LOCK> filePool;
+// PI_File pool: file handles are touched at file-open/close rate, not audio
+// rate, and the pool's constructor runs from __libc_init_array. SRAM4 (.RAM_D3)
+// is always-enabled internal RAM, so it is safe there; SDRAM (.RAM_EXT) would
+// not be (MX_FMC_Init runs later, in main).
+#if defined(ADV) && !defined(HOST_TEST) && !defined(WASM)
+__attribute__((section(".RAM_D3")))
+#endif
+static etl::pool<PI_File, FF_FS_LOCK>
+    filePool;
 
 namespace {
 
