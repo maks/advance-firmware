@@ -423,15 +423,20 @@ int SamplePool::ImportSample(const char *name, const char *projectName) {
   return importSample(name, projectName, nullptr);
 }
 
-bool SamplePool::ConvertSampleFile(const char *name, const char *outputPath,
-                                   SampleConversionErrorCode &errorCode) {
+bool SamplePool::ConvertSampleFile(
+    const char *name, const char *outputPath,
+    SampleConversionErrorCode &errorCode,
+    SampleConversionCancelCallback cancelCallback, void *cancelContext) {
   errorCode = SampleConversionErrorCode::None;
-  return importSample(name, nullptr, outputPath, &errorCode) >= 0;
+  return importSample(name, nullptr, outputPath, &errorCode, cancelCallback,
+                      cancelContext) >= 0;
 }
 
 int SamplePool::importSample(const char *name, const char *projectName,
                              const char *outputPath,
-                             SampleConversionErrorCode *errorCode) {
+                             SampleConversionErrorCode *errorCode,
+                             SampleConversionCancelCallback cancelCallback,
+                             void *cancelContext) {
   const auto fail = [errorCode](SampleConversionErrorCode code) {
     if (errorCode != nullptr) {
       *errorCode = code;
@@ -560,7 +565,23 @@ int SamplePool::importSample(const char *name, const char *projectName,
                                  static_cast<double>(sourceSampleRate))
                               : 1.0;
 
+  auto isCancelled = [cancelCallback, cancelContext]() {
+    return cancelCallback != nullptr && cancelCallback(cancelContext);
+  };
+  auto cancelAndCleanup = [&]() {
+    if (resampler != nullptr) {
+      src_delete(resampler);
+      resampler = nullptr;
+    }
+    fout.reset();
+    FileSystem::GetInstance()->DeleteFile(projectSamplePath.c_str());
+    return fail(SampleConversionErrorCode::Cancelled);
+  };
+
   while (true) {
+    if (isCancelled()) {
+      return cancelAndCleanup();
+    }
     if (!shouldResample) {
       if (!wav.Read(buffer, sizeof(buffer), &bytesRead)) {
         Trace::Error("Failed reading sample data from:%s", name);
@@ -595,6 +616,9 @@ int SamplePool::importSample(const char *name, const char *projectName,
       uint32_t framesRemaining = inputFrames;
       float *inPtr = importResampleIn_;
       while (framesRemaining > 0) {
+        if (isCancelled()) {
+          return cancelAndCleanup();
+        }
         SRC_DATA data;
         memset(&data, 0, sizeof(data));
         data.data_in = inPtr;
@@ -642,6 +666,9 @@ int SamplePool::importSample(const char *name, const char *projectName,
   // Flush the resampler to write any delayed tail samples after input ends.
   if (shouldResample && resampler) {
     while (true) {
+      if (isCancelled()) {
+        return cancelAndCleanup();
+      }
       SRC_DATA data;
       memset(&data, 0, sizeof(data));
       data.data_in = nullptr;

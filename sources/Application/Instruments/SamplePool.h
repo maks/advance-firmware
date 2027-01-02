@@ -42,7 +42,10 @@ enum class SampleConversionErrorCode : uint8_t {
   OutputDataWriteFailed = 8,
   ResamplingFailed = 9,
   OutputHeaderFinalizeFailed = 10,
+  Cancelled = 11,
 };
+
+using SampleConversionCancelCallback = bool (*)(void *);
 
 class SamplePool : public T_Factory<SamplePool>, public Observable {
 public:
@@ -81,8 +84,11 @@ public:
   int ImportSample(const char *name, const char *projectName);
   // Convert a WAV using the project import settings without adding it to the
   // resident sample pool. Used by streamed instruments that own their files.
-  bool ConvertSampleFile(const char *name, const char *outputPath,
-                         SampleConversionErrorCode &errorCode);
+  bool
+  ConvertSampleFile(const char *name, const char *outputPath,
+                    SampleConversionErrorCode &errorCode,
+                    SampleConversionCancelCallback cancelCallback = nullptr,
+                    void *cancelContext = nullptr);
 
   int LoadProjectSample(const char *path);
   void PurgeSample(int i, const char *projectName);
@@ -119,7 +125,9 @@ protected:
 private:
   int importSample(const char *name, const char *projectName,
                    const char *outputPath,
-                   SampleConversionErrorCode *errorCode = nullptr);
+                   SampleConversionErrorCode *errorCode = nullptr,
+                   SampleConversionCancelCallback cancelCallback = nullptr,
+                   void *cancelContext = nullptr);
   etl::vector<I_Observer *, MAX_SAMPLEINSTRUMENT_COUNT> observers_;
 };
 

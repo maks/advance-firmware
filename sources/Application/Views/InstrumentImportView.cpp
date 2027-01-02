@@ -341,9 +341,18 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
 
   // Copy already-native 44.1 kHz 16-bit PCM WAV files directly and only run
   // the sample converter for files that actually need conversion.
+  auto isImportCancelled = [](void *) {
+    return InstrumentTransferProgress::IsCancelRequested();
+  };
   FileSystemPath::PathString &tempPath = dsImportScratch.tempPath;
   SamplePool *pool = SamplePool::GetInstance();
   for (uint16_t i = 0; i < importPreset.zoneCount_; ++i) {
+    if (InstrumentTransferProgress::IsCancelRequested()) {
+      conversionError = SampleConversionErrorCode::Cancelled;
+      error = nullptr;
+      removeImportedPresetFiles(outputDirectory.c_str(), i, false);
+      return false;
+    }
     uint16_t duplicateOf = i;
     for (uint16_t previous = 0; previous < i; ++previous) {
       if (std::strcmp(importPreset.zones_[i].path_,
@@ -372,7 +381,8 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
       conversionError = SampleConversionErrorCode::InvalidOutputPath;
     } else if (!copyDirectly &&
                !pool->ConvertSampleFile(importPreset.zones_[i].path_,
-                                        tempPath.c_str(), conversionError)) {
+                                        tempPath.c_str(), conversionError,
+                                        isImportCancelled, nullptr)) {
       // The converter sets the specific failure code.
     }
     if (conversionError == SampleConversionErrorCode::None) {
@@ -399,6 +409,14 @@ bool buildImportedDecentSampler(const char *sourcePath, const char *projectName,
       removeImportedPresetFiles(outputDirectory.c_str(), i + 1, false);
       return false;
     }
+  }
+
+  if (InstrumentTransferProgress::IsCancelRequested()) {
+    conversionError = SampleConversionErrorCode::Cancelled;
+    error = nullptr;
+    removeImportedPresetFiles(outputDirectory.c_str(), importPreset.zoneCount_,
+                              false);
+    return false;
   }
 
   char presetFileName[MAX_INSTRUMENT_FILENAME_LENGTH + 16]{};
@@ -918,11 +936,16 @@ void InstrumentImportView::importInstrument(const char *name) {
     viewData_->project_->GetProjectName(projectName);
     const char *error = nullptr;
     SampleConversionErrorCode conversionError = SampleConversionErrorCode::None;
-    InstrumentTransferProgress::Begin(*this, "Importing instrument");
+    InstrumentTransferProgress::Begin(*this, "Importing instrument", true);
     const bool imported = buildImportedDecentSampler(
         name, projectName, importedDecentSamplerPath, error, conversionError);
     InstrumentTransferProgress::Finish();
     if (!imported) {
+      if (conversionError == SampleConversionErrorCode::Cancelled) {
+        MessageBox *mb = MessageBox::Create(*this, "Import cancelled", MBBF_OK);
+        DoModal(mb);
+        return;
+      }
       char errorMessage[29];
       if (conversionError != SampleConversionErrorCode::None) {
         npf_snprintf(errorMessage, sizeof(errorMessage),
