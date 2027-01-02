@@ -16,12 +16,12 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up Emscripten
-        uses: mymindstorm/setup-emsdk@v14
+        uses: emscripten-core/setup-emsdk@v16
         with:
           version: 6.0.5
 
       - name: Build Release WASM app
-        run: tools/build-wasm.sh Release
+        run: CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) tools/build-wasm.sh Release
 
       - name: Assemble static site
         run: |
@@ -29,7 +29,7 @@ jobs:
           cp -a web/. "$RUNNER_TEMP/wasm-site/"
           cp web/public/wasm/picotracker.js web/public/wasm/picotracker.wasm \
             "$RUNNER_TEMP/wasm-site/wasm/"
-          rm -rf "$RUNNER_TEMP/wasm-site/public"
+          rm -rf "$RUNNER_TEMP/wasm-site/public" "$RUNNER_TEMP/wasm-site/tests"
       - name: Check Cloudflare Pages file size limit
         run: |
           max_bytes=$((25 * 1024 * 1024))
@@ -124,7 +124,7 @@ jobs:
               owner, repo, issue_number, per_page: 100
             });
             const existing = comments.find(comment =>
-              comment.user.type === 'Bot' && comment.body.includes(marker)
+              comment.user.type === 'Bot' && comment.body?.includes(marker)
             );
             if (existing) {
               await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });

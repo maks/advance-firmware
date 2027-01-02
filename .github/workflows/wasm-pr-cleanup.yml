@@ -38,7 +38,7 @@ jobs:
             const body = await response.json();
             if (!response.ok || !body.success) throw new Error(JSON.stringify(body.errors));
             deployments.push(...body.result.filter(item => item.deployment_trigger?.metadata?.branch === branch));
-            if (page >= body.result_info.total_pages) break;
+            if (page >= (body.result_info?.total_pages ?? 1)) break;
           }
           for (const deployment of deployments) {
             const deletion = await fetch(`${base}/${deployment.id}?force=true`, { method: 'DELETE', headers });

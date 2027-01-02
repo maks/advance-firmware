@@ -103,6 +103,7 @@ jobs:
 
   wasm-build:
     name: Build WebAssembly
+    if: github.event_name != 'pull_request' || github.event.pull_request.user.login != 'maks' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
 
     steps:
