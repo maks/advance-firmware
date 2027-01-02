@@ -50,8 +50,12 @@ private:
   // FX1 remains reserved and hidden until it has an effect.
   static constexpr int MixerEffectRowCount =
       OUTPUT_EFFECT_COUNT - kOutputEffectChorusFlangerIndex;
-  // Volume, the effect sends and the live line input level
-  static constexpr int MixerRowCount = 2 + MixerEffectRowCount;
+  // Note-triggered ducking rows: source channel, depth and release time,
+  // directly under the effect sends.
+  static constexpr int MixerDuckRowCount = 3;
+  // Volume, the effect sends, the ducking rows and the live line input level
+  static constexpr int MixerRowCount =
+      2 + MixerEffectRowCount + MixerDuckRowCount;
   static constexpr int MixerStripCount = SONG_CHANNEL_COUNT + 1;
 
   void drawChannelVUMeters(etl::array<stereosample, SONG_CHANNEL_COUNT> *levels,
@@ -66,6 +70,8 @@ private:
   etl::vector<UIIntVarField, SONG_CHANNEL_COUNT> channelVolumeFields_;
   etl::vector<UIIntVarField, SONG_CHANNEL_COUNT * OUTPUT_EFFECT_COUNT>
       channelSendFields_;
+  etl::vector<UIIntVarField, SONG_CHANNEL_COUNT * MixerDuckRowCount>
+      channelDuckFields_;
   etl::vector<UIIntVarField, OUTPUT_EFFECT_COUNT> fxReturnFields_;
   etl::vector<UIIntVarField, 1> masterVolumeField_;
   etl::vector<UIIntVarField, 1> lineInMixField_;

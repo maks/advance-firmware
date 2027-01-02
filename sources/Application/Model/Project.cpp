@@ -40,6 +40,13 @@
 
 namespace {
 constexpr uint8_t DefaultMixerVolume = Project::MixerVolumeMaximum;
+// Note-triggered ducking defaults: ducking is off until a source is set;
+// a sensible half-strength duck with a snappy release is preloaded for when
+// one is. Plain int matches the WatchedVariable(FourCC, int) constructor
+// exactly; an int32_t default would be ambiguous with the bool overload.
+constexpr int DefaultDuckSource = 0;
+constexpr int DefaultDuckDepth = 50;
+constexpr int DefaultDuckRelease = 10;
 constexpr int32_t LegacyChannelVolumeMaximum = 99;
 constexpr int32_t LegacyMasterVolumeMaximum = 100;
 constexpr const char *LegacyMasterVolumeName = "master";
@@ -52,6 +59,27 @@ int32_t GetChannelVolumeIndex(FourCC id) {
     return -1;
   }
   return static_cast<int32_t>(id.get_value() - FourCC::VarChannel1Volume);
+}
+
+// Returns the 0-based target channel of a ducking variable, or -1 when the
+// ID is not one of the ducking source/depth/release variables.
+int32_t GetDuckChannelIndex(FourCC id) {
+  if (id >= FourCC::VarChannel1DuckSource &&
+      id <= FourCC::VarChannel8DuckSource) {
+    return static_cast<int32_t>(id.get_value() -
+                                FourCC::VarChannel1DuckSource);
+  }
+  if (id >= FourCC::VarChannel1DuckDepth &&
+      id <= FourCC::VarChannel8DuckDepth) {
+    return static_cast<int32_t>(id.get_value() -
+                                FourCC::VarChannel1DuckDepth);
+  }
+  if (id >= FourCC::VarChannel1DuckRelease &&
+      id <= FourCC::VarChannel8DuckRelease) {
+    return static_cast<int32_t>(id.get_value() -
+                                FourCC::VarChannel1DuckRelease);
+  }
+  return -1;
 }
 
 int32_t GetLegacyChannelVolumeIndex(const char *name) {
@@ -145,6 +173,38 @@ Project::Project(const char *name)
       fx2ToFX3Send_(FourCC::VarFX2ToFX3Send, DEFAULT_FX_ROUTING_SEND),
       fx2ToFX4Send_(FourCC::VarFX2ToFX4Send, DEFAULT_FX_ROUTING_SEND),
       fx3ToFX4Send_(FourCC::VarFX3ToFX4Send, DEFAULT_FX_ROUTING_SEND),
+      channelDuckSource1_(FourCC::VarChannel1DuckSource, DefaultDuckSource),
+      channelDuckSource2_(FourCC::VarChannel2DuckSource, DefaultDuckSource),
+      channelDuckSource3_(FourCC::VarChannel3DuckSource, DefaultDuckSource),
+      channelDuckSource4_(FourCC::VarChannel4DuckSource, DefaultDuckSource),
+      channelDuckSource5_(FourCC::VarChannel5DuckSource, DefaultDuckSource),
+      channelDuckSource6_(FourCC::VarChannel6DuckSource, DefaultDuckSource),
+      channelDuckSource7_(FourCC::VarChannel7DuckSource, DefaultDuckSource),
+      channelDuckSource8_(FourCC::VarChannel8DuckSource, DefaultDuckSource),
+      channelDuckDepth1_(FourCC::VarChannel1DuckDepth, DefaultDuckDepth),
+      channelDuckDepth2_(FourCC::VarChannel2DuckDepth, DefaultDuckDepth),
+      channelDuckDepth3_(FourCC::VarChannel3DuckDepth, DefaultDuckDepth),
+      channelDuckDepth4_(FourCC::VarChannel4DuckDepth, DefaultDuckDepth),
+      channelDuckDepth5_(FourCC::VarChannel5DuckDepth, DefaultDuckDepth),
+      channelDuckDepth6_(FourCC::VarChannel6DuckDepth, DefaultDuckDepth),
+      channelDuckDepth7_(FourCC::VarChannel7DuckDepth, DefaultDuckDepth),
+      channelDuckDepth8_(FourCC::VarChannel8DuckDepth, DefaultDuckDepth),
+      channelDuckRelease1_(FourCC::VarChannel1DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease2_(FourCC::VarChannel2DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease3_(FourCC::VarChannel3DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease4_(FourCC::VarChannel4DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease5_(FourCC::VarChannel5DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease6_(FourCC::VarChannel6DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease7_(FourCC::VarChannel7DuckRelease,
+                           DefaultDuckRelease),
+      channelDuckRelease8_(FourCC::VarChannel8DuckRelease,
+                           DefaultDuckRelease),
       wrap_(FourCC::VarWrap, false), transpose_(FourCC::VarTranspose, 0),
       scale_(FourCC::VarScale, scaleNames, numScales, 0),
       scaleRoot_(FourCC::VarScaleRoot, noteNames, 12, 0),
@@ -212,6 +272,32 @@ Project::Project(const char *name)
   this->variables_.insert(variables_.end(), &fx2ToFX3Send_);
   this->variables_.insert(variables_.end(), &fx2ToFX4Send_);
   this->variables_.insert(variables_.end(), &fx3ToFX4Send_);
+
+  // Note-triggered ducking settings
+  this->variables_.insert(variables_.end(), &channelDuckSource1_);
+  this->variables_.insert(variables_.end(), &channelDuckSource2_);
+  this->variables_.insert(variables_.end(), &channelDuckSource3_);
+  this->variables_.insert(variables_.end(), &channelDuckSource4_);
+  this->variables_.insert(variables_.end(), &channelDuckSource5_);
+  this->variables_.insert(variables_.end(), &channelDuckSource6_);
+  this->variables_.insert(variables_.end(), &channelDuckSource7_);
+  this->variables_.insert(variables_.end(), &channelDuckSource8_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth1_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth2_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth3_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth4_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth5_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth6_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth7_);
+  this->variables_.insert(variables_.end(), &channelDuckDepth8_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease1_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease2_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease3_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease4_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease5_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease6_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease7_);
+  this->variables_.insert(variables_.end(), &channelDuckRelease8_);
 
   this->variables_.insert(variables_.end(), &wrap_);
   this->variables_.insert(variables_.end(), &transpose_);
@@ -384,6 +470,30 @@ void Project::Load(const char *name) {
   fx2ToFX3Send_.Reset();
   fx2ToFX4Send_.Reset();
   fx3ToFX4Send_.Reset();
+  channelDuckSource1_.Reset();
+  channelDuckSource2_.Reset();
+  channelDuckSource3_.Reset();
+  channelDuckSource4_.Reset();
+  channelDuckSource5_.Reset();
+  channelDuckSource6_.Reset();
+  channelDuckSource7_.Reset();
+  channelDuckSource8_.Reset();
+  channelDuckDepth1_.Reset();
+  channelDuckDepth2_.Reset();
+  channelDuckDepth3_.Reset();
+  channelDuckDepth4_.Reset();
+  channelDuckDepth5_.Reset();
+  channelDuckDepth6_.Reset();
+  channelDuckDepth7_.Reset();
+  channelDuckDepth8_.Reset();
+  channelDuckRelease1_.Reset();
+  channelDuckRelease2_.Reset();
+  channelDuckRelease3_.Reset();
+  channelDuckRelease4_.Reset();
+  channelDuckRelease5_.Reset();
+  channelDuckRelease6_.Reset();
+  channelDuckRelease7_.Reset();
+  channelDuckRelease8_.Reset();
   wrap_.Reset();
   transpose_.Reset();
   scale_.Reset();
@@ -466,6 +576,48 @@ void Project::SetChannelVolume(int channel, int volume) {
       &channelVolume5_, &channelVolume6_, &channelVolume7_, &channelVolume8_};
   channelVolumes[channel]->SetInt(
       std::clamp(volume, 0, static_cast<int>(MixerVolumeMaximum)));
+}
+
+int Project::GetDuckSource(int channel) const {
+  if (channel < 0 || channel >= SONG_CHANNEL_COUNT) {
+    return 0;
+  }
+
+  const WatchedVariable *duckSources[SONG_CHANNEL_COUNT] = {
+      &channelDuckSource1_, &channelDuckSource2_, &channelDuckSource3_,
+      &channelDuckSource4_, &channelDuckSource5_, &channelDuckSource6_,
+      &channelDuckSource7_, &channelDuckSource8_};
+  const int32_t source = duckSources[channel]->GetInt();
+  // Reject self-routing and invalid sources defensively; the UI and the
+  // restore path both prevent these from being stored.
+  if (source < 0 || source > SONG_CHANNEL_COUNT || source == channel + 1) {
+    return 0;
+  }
+  return source;
+}
+
+int Project::GetDuckDepth(int channel) const {
+  if (channel < 0 || channel >= SONG_CHANNEL_COUNT) {
+    return 0;
+  }
+
+  const WatchedVariable *duckDepths[SONG_CHANNEL_COUNT] = {
+      &channelDuckDepth1_, &channelDuckDepth2_, &channelDuckDepth3_,
+      &channelDuckDepth4_, &channelDuckDepth5_, &channelDuckDepth6_,
+      &channelDuckDepth7_, &channelDuckDepth8_};
+  return std::clamp(duckDepths[channel]->GetInt(), 0, DuckDepthMaximum);
+}
+
+int Project::GetDuckRelease(int channel) const {
+  if (channel < 0 || channel >= SONG_CHANNEL_COUNT) {
+    return 0;
+  }
+
+  const WatchedVariable *duckReleases[SONG_CHANNEL_COUNT] = {
+      &channelDuckRelease1_, &channelDuckRelease2_, &channelDuckRelease3_,
+      &channelDuckRelease4_, &channelDuckRelease5_, &channelDuckRelease6_,
+      &channelDuckRelease7_, &channelDuckRelease8_};
+  return std::clamp(duckReleases[channel]->GetInt(), 0, DuckReleaseMaximum);
 }
 
 int Project::GetChannelFXSend(int channel, int fx) {
@@ -916,6 +1068,21 @@ void Project::RestoreContent(PersistencyDocument *doc) {
         newChannelVolumesFound[channel] = true;
         v->SetInt(std::clamp(atoi(value), 0,
                              static_cast<int>(MixerVolumeMaximum)));
+      } else if (const int32_t channel = GetDuckChannelIndex(v->GetID());
+                 channel >= 0) {
+        if (v->GetID() <= FourCC::VarChannel8DuckSource) {
+          // Sources are 1-based channel numbers; 0 disables ducking.
+          // Reject out-of-range values and self-routing.
+          int32_t source = std::clamp(atoi(value), 0, SONG_CHANNEL_COUNT);
+          if (source == channel + 1) {
+            source = 0;
+          }
+          v->SetInt(source);
+        } else if (v->GetID() <= FourCC::VarChannel8DuckDepth) {
+          v->SetInt(std::clamp(atoi(value), 0, DuckDepthMaximum));
+        } else {
+          v->SetInt(std::clamp(atoi(value), 0, DuckReleaseMaximum));
+        }
       } else {
         v->SetString(value);
       }

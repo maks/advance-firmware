@@ -284,6 +284,13 @@ AppWindow::AppWindow(I_GUIWindowImp &imp, const char *projectName)
   const TextLayout startupLayout = NullView::Layout();
   ConfigureTextRegions(startupLayout.regions, startupLayout.count);
 
+  // The view container (~47KB) is UI-only state read at frame rate, never in
+  // the audio sample loop. It is a function-local static, so its constructor
+  // runs lazily on first AppWindow construction - after MX_FMC_Init has brought
+  // SDRAM up - which makes .RAM_EXT (cacheable SDRAM) a safe home for it.
+#if defined(ADV) && !defined(HOST_TEST) && !defined(WASM)
+  __attribute__((section(".RAM_EXT")))
+#endif
   static AppWindowViews views(*this, viewData_);
   views_ = &views;
 

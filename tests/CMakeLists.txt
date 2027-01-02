@@ -83,6 +83,7 @@ add_executable(picoTracker_tests
   play_button_behavior_tests.cpp
   pitch_offset_field_tests.cpp
   player_channel_wet_dry_tests.cpp
+  note_ducking_tests.cpp
   voice_filter_graph_tests.cpp
   voice_envelope_graph_tests.cpp
   voice_parameters_relative_tests.cpp

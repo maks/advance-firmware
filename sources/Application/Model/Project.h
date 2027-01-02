@@ -49,6 +49,17 @@ public:
   int GetLineInMixLevel();
   int GetChannelVolume(int channel);
   void SetChannelVolume(int channel, int volume);
+
+  // Note-triggered ducking settings. Channels are 0-based. Sources are
+  // stored 1-based (0 = off); GetDuckSource() rejects self-routing and
+  // out-of-range values by returning 0. Depth is a percentage of gain
+  // removed (0-100) and release is the time back to unity in 10ms units
+  // (0-100, i.e. 0-1000ms).
+  static constexpr int DuckDepthMaximum = 100;
+  static constexpr int DuckReleaseMaximum = 100;
+  int GetDuckSource(int channel) const;
+  int GetDuckDepth(int channel) const;
+  int GetDuckRelease(int channel) const;
   int GetChannelFXSend(int channel, int fx);
   int GetFXReturnVolume(int fx);
   int GetFXSend(int sourceFx, int destinationFx);
@@ -81,7 +92,10 @@ public:
   virtual void RestoreContent(PersistencyDocument *doc);
 
 private:
-  etl::vector<Variable *, 96> variables_;
+  // Capacity note: 80 project/effect variables exist today; the 24
+  // note-triggered ducking variables (8 channels x source/depth/release)
+  // bring the total to 104. 128 leaves headroom for future additions.
+  etl::vector<Variable *, 128> variables_;
 
   InstrumentBank instrumentBank_;
   NoneOutputEffect fx1Effect_;
@@ -154,6 +168,34 @@ private:
   WatchedVariable fx2ToFX3Send_;
   WatchedVariable fx2ToFX4Send_;
   WatchedVariable fx3ToFX4Send_;
+  // Note-triggered ducking settings, one source/depth/release triple per
+  // channel. Individual variables follow the channel volume pattern above:
+  // initialising an array of these in a constructor causes stack overflow
+  // issues on this target.
+  WatchedVariable channelDuckSource1_;
+  WatchedVariable channelDuckSource2_;
+  WatchedVariable channelDuckSource3_;
+  WatchedVariable channelDuckSource4_;
+  WatchedVariable channelDuckSource5_;
+  WatchedVariable channelDuckSource6_;
+  WatchedVariable channelDuckSource7_;
+  WatchedVariable channelDuckSource8_;
+  WatchedVariable channelDuckDepth1_;
+  WatchedVariable channelDuckDepth2_;
+  WatchedVariable channelDuckDepth3_;
+  WatchedVariable channelDuckDepth4_;
+  WatchedVariable channelDuckDepth5_;
+  WatchedVariable channelDuckDepth6_;
+  WatchedVariable channelDuckDepth7_;
+  WatchedVariable channelDuckDepth8_;
+  WatchedVariable channelDuckRelease1_;
+  WatchedVariable channelDuckRelease2_;
+  WatchedVariable channelDuckRelease3_;
+  WatchedVariable channelDuckRelease4_;
+  WatchedVariable channelDuckRelease5_;
+  WatchedVariable channelDuckRelease6_;
+  WatchedVariable channelDuckRelease7_;
+  WatchedVariable channelDuckRelease8_;
   Variable wrap_;
   Variable transpose_;
   Variable scale_;

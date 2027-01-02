@@ -104,6 +104,10 @@ public:
   etl::array<stereosample, SONG_CHANNEL_COUNT> *GetMixerLevels();
 
 private:
+  // Returns every channel's duck envelope to unity; used on project load,
+  // panic, and player stop so no stale gain survives a lifecycle transition.
+  void ResetDuckingEnvelopes();
+
   Project *project_;
   etl::array<stereosample, SONG_CHANNEL_COUNT> mixerLevels_;
 
