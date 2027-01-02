@@ -1,15 +1,4 @@
 ---
-<!--
-SPDX-License-Identifier: BSD-3-Clause AND GPL-3.0-only
-
-Copyright (c) 2026 xiphonics, inc.
-
-Inherited BSD-licensed material remains BSD-3-Clause.
-New original contributions by xiphonics, inc. are GPL-3.0-only.
-Previously granted BSD permissions are preserved. See LICENSING.md.
--->
-
-
 title: Instruments
 template: page
 ---
@@ -29,6 +18,8 @@ picoTracker supports several different types of instruments, each with its own u
    - **SID**: A three-voice chip synthesizer based on the sound chip used in the Commodore 64
    - **STARLOOM**: A dual macro-oscillator synthesizer
    - **PICOSWARM**: A detuned multi-oscillator synthesizer
+   - **MSAMPLER**: A multisampled instrument supporting DecentSampler `.dspreset` and `.dslibrary` presets (including compressed libraries and AIFF samples)
+   - **SD SAMPLER**: An SD card streaming sampler instrument that streams audio directly from your project's `stream-samples` directory
    - **ORIGINAL SAMPLE**: The earlier sampler appears only in projects that already contain one. Once available in a project, you can select it again or create additional Original Sample instruments.
 4. If you've made changes to the current instrument, you'll be asked to confirm before switching types
 5. While playback is active, you can change an instrument's type only when it
@@ -42,32 +33,60 @@ Once you've created an instrument, you can save it for use in other projects:
 2. Select "Export" on the instrument screen
 3. To import a previously saved instrument, select "Import"
 
-#### Importing Decent Sampler libraries
+#### Importing Decent Sampler Instruments
 
-The Instrument Import browser accepts Decent Sampler `.dspreset` presets and
-`.dslibrary` archives. A library is extracted beside the archive into a folder
-with the same name (without `.dslibrary`). The extracted files are kept as
-reusable source material, even if you cancel preset selection or the preset
-cannot be imported. To use a library later, open its extracted folder in the
-Instrument Import browser and select a `.dspreset` file.
-When a library contains several presets, the browser lists `.dspreset` files
-and their folders. Enter folders to browse the archive hierarchy; use
-<span class="minikeys">EDIT</span>+<span class="minikeys">UP</span>/<span class="minikeys">DOWN</span>
-to move between listing pages when a folder is large.
+The Instrument Import browser can load Decent Sampler `.dspreset` presets and
+`.dslibrary` archives directly from your SD card.
 
-Stop sequencer playback before importing a library. Importing while it is
-running is refused; playback is not stopped automatically. While extraction is
-in progress, the browser shows its stage, filename, and byte progress. Use
-<span class="minikeys">NAV</span>+<span class="minikeys">LEFT</span> to cancel.
-The original archive is left unchanged.
+When you pick a `.dslibrary` archive, the Advance unpacks it into a folder with
+the same name right next to the archive. Those unpacked files stay on your SD
+card so you can come back later and load other presets from the same library
+without unpacking it again. If a library has several presets, browse through its
+folders and press <span class="minikeys">EDIT</span>+<span class="minikeys">UP</span>/<span class="minikeys">DOWN</span>
+to page through long lists.
 
-The importer requires at least 256 MiB of free SD space and supports libraries
-with up to 4,096 entries and 8 GiB of extracted file data. ZIP64, encrypted,
-split-volume, and unsupported compression archives are not accepted. Extracted
-presets are still checked by the normal Decent Sampler importer; successful
-extraction does not guarantee that the preset or its audio files are supported.
-If an interrupted extraction is found when you enter its folder, you can clean
-up its marked staging directory and retry the archive.
+Make sure playback is stopped before importing a library; the Advance won't
+stop your song for you. While a library is unpacking, the screen shows progress
+and you can press <span class="minikeys">NAV</span>+<span class="minikeys">LEFT</span>
+to cancel at any time. If an earlier unpack was interrupted, you'll be offered a
+way to clean up the partial folder and try again.
+
+A few things to keep in mind:
+* You'll need at least **256 MB** of free space on your SD card to unpack a library.
+* Libraries can contain up to 4,096 files and 8 GB of unpacked sounds. Password-protected or split archives aren't supported.
+* Only folders and instrument files (`.pti`, `.dspreset`, `.dslibrary`) are shown in the browser, so folders full of samples stay easy to navigate.
+* The top status bar (battery and icons) stays visible while you browse and import.
+
+##### What's Supported from Decent Sampler
+
+The Advance imports the core note and velocity mapping from a Decent Sampler
+preset so you can play multi-sampled instruments on the hardware:
+
+* Up to **512 sample zones** per instrument, with non-overlapping key and velocity ranges.
+* **WAV** and **AIFF** sample files.
+* Decent Sampler-specific extras such as custom UI controls, built-in effects, scripting, and round-robin playback are not imported, so **some Decent Sampler instruments may not be supported at all**.
+
+{% callout type=warn %}
+Importing an instrument with a large number of samples can take a **very long time** if the audio files are not already **16-bit, 44.1 kHz WAV** files, because the Advance has to convert every sample during import. If an instrument is taking too long (or uses another sample rate or format like 24-bit WAV or AIFF), converting the samples to 16-bit, 44.1 kHz WAV on a fast computer first will make importing much quicker.
+{% endcallout %}
+
+When you re-import an `MSAMPLER` preset you've exported before, WAV files that
+are already in the Advance's standard 16-bit, 44.1 kHz format are copied over
+as-is for faster loading. When exporting, make sure the instrument has at least
+one sample loaded, give it a valid name, and check that you have enough free
+space on your SD card.
+
+## SD Card Streaming Sampler (`SD SAMPLER`)
+
+The **SD SAMPLER** instrument streams audio straight from your SD card instead
+of loading the whole sound into memory, making it ideal for longer samples and
+stems. When you choose **Select WAV**, the audio is converted using your project
+import settings and saved in the project's `stream-samples` folder.
+
+* Supports **One Shot**, **Loop**, and **Ping Pong** playback modes.
+* Set **Start** above **Loop End** for reverse playback; for a reverse loop, set **Loop Start** above **Loop End**.
+* Works with arpeggio, pitch slide, legato, fine tune, volume, pan, retrigger, filter cutoff and resonance, low-pass filter, and crush commands.
+* When exporting an `SD SAMPLER` instrument, keep its `.pti` file and matching `.wav` file together. If a sound file goes missing, the project remembers its name and settings so you can relink it with **Select WAV**.
 
 ## Auditioning Instruments
 
@@ -152,7 +171,7 @@ Press <span class="minikeys">NAV</span>+<span class="minikeys">RIGHT</span> from
   | **Spd** | Speed | `00`-`FF` in `spd` mode, or `4/1`, `2/1`, `1/1`, `1/2`, `1/4`, `1/8`, `1/16`, `1/32`, `1/2T`, `1/4T`, `1/8T`, `1/16T` in `syn` mode |
   | **Lvl** | Level | `00`-`FF`, clamped to the selected target's range |
 
-LFO speeds: In Spd mode, the LFO rate ranges from 0.01 Hz to 15 Hz, one cycle every 100 seconds at the slow end and about 67 milliseconds at the fast end. The `00`–`FF` value maps logarithmically across that range; the default value (`A0`) is about 1 Hz.
+LFO speeds: In Spd mode, the LFO rate ranges from 0.01 Hz to 15 Hz, one cycle every 100 seconds at the slow end and about 67 milliseconds at the fast end. The `00`-`FF` value maps logarithmically across that range; the default value (`A0`) is about 1 Hz.
 
 ## Original Sample Instrument
 
@@ -427,7 +446,7 @@ Exported instruments are stored in `/instruments/` on your SD card.
 
 1. Navigate to the instrument you want to import
 2. Select "Import" from the instrument menu
-3. A file browser will appear showing all available `.pti` files in the `/instruments` directory
+3. A file browser will appear showing available folders and `.pti`, `.dspreset`, and `.dslibrary` files in the `/instruments` directory
 4. Select a `.pti` file to import, use the key combo <span class="minikeys">ALT</span>+<span class="minikeys">PLAY</span> to import it
 5. The imported instrument will replace the currently selected instrument
 6. Press **OK** to continue after the import is complete message is shown

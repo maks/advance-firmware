@@ -87,6 +87,7 @@ pages:
   - tables.md
   - renders.md
   - mixer.md
+  - record-screen.md
   - tipstricks.md
   # reference
   - keypadcombos.md
@@ -94,6 +95,7 @@ pages:
   - scales.md
   - midi.md
   - midi-control-surfaces.md
+  - appendix-midi-cc.md
   - appendix-remoteui.md
   - credits.md
   - theindex.md

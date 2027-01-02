@@ -1,15 +1,4 @@
 ---
-<!--
-SPDX-License-Identifier: BSD-3-Clause AND GPL-3.0-only
-
-Copyright (c) 2026 xiphonics, inc.
-
-Inherited BSD-licensed material remains BSD-3-Clause.
-New original contributions by xiphonics, inc. are GPL-3.0-only.
-Previously granted BSD permissions are preserved. See LICENSING.md.
--->
-
-
 title: Device Management
 template: page
 ---
@@ -88,6 +77,21 @@ Adjusting the brightness can help with battery life (lower brightness uses less 
 
 The output volume setting controls the master audio output level. The value ranges from `0` (muted) to `100` (maximum). The default value is `40`.
 
+## Audio Output
+
+Selects where the Advance routes its stereo master audio output. Available options are:
+* **Analog**: headphones and line output jacks only
+* **USB**: USB Audio Class (UAC2) output to a connected computer or host only
+* **USB+Analog**: sends master audio to both USB and the analog outputs simultaneously
+
+## SD Card Format
+
+The Advance supports both **FAT32** and **exFAT** formatted SD cards during normal operation.
+
+{% callout type=warn %}
+exFAT is **not yet supported in the bootloader**. You cannot install firmware updates from an exFAT-formatted SD card. Use a FAT32-formatted SD card when updating firmware.
+{% endcallout %}
+
 ## Battery Health
 
 The device screen displays the current battery state of charge (State of Health) as a percentage on the right-hand side of the screen. If the battery reading is not available, `NA` will be shown instead.
@@ -108,7 +112,7 @@ The sdcard can hold a maximum of 10 firmware `.bin` files in the top level direc
 
 Then go to the Device Screen and select the `Update firmware` menu item. You will be prompted to confirm that you want to reboot and lose any unsaved changes. This will reboot the Advance into its "bootloader" mode.
 
-If the sequencer is currently playing, the update will be blocked with a "Not while playing" message — stop playback first.
+If the sequencer is currently playing, the update will be blocked with a "Not while playing" message - stop playback first.
 
 Once the Advance has booted into the bootloader mode, you will see the bootloader user interface on the screen:
 
@@ -119,5 +123,7 @@ You can now use the arrow buttons to select the `.bin` firmware file to install 
 Once installation of the new firmware is completed, you can use the arrow keys to move the selection to the `Reboot` on screen option to reboot into normal mode and be running the newly installed firmware.
 
 {% callout type=note %}
-If for some reason you cannot boot your Advance into normal mode — for example after a crash — you can force it into _bootloader_ mode: press and hold the **boot button**, accessible through the small hole below the sdcard slot, while you press and keep holding the **power button** for approximately **8 seconds**. The Advance will then reboot into the bootloader mode.
+If the Advance boots to the **SD card missing** screen, hold <span class="minikeys">EDIT</span>+<span class="minikeys">NAV</span> for **5 seconds** to enter bootloader mode directly. A countdown is shown on screen.
+
+If for some reason you cannot boot your Advance into normal mode (for example after a crash), you can force it into _bootloader_ mode: press and hold the **boot button**, accessible through the small hole below the sdcard slot, while you press and keep holding the **power button** for approximately **8 seconds**. The Advance will then reboot into the bootloader mode.
 {% endcallout %}

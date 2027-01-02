@@ -1,15 +1,4 @@
 ---
-<!--
-SPDX-License-Identifier: BSD-3-Clause AND GPL-3.0-only
-
-Copyright (c) 2026 xiphonics, inc.
-
-Inherited BSD-licensed material remains BSD-3-Clause.
-New original contributions by xiphonics, inc. are GPL-3.0-only.
-Previously granted BSD permissions are preserved. See LICENSING.md.
--->
-
-
 title: The Mixer
 template: page
 ---
@@ -24,7 +13,8 @@ The Mixer screen displays a set of vertical stereo level (VU) meters, one for ea
 
 *   **Channel Level Meter:** 2 vertical bars representing the left and right channels that dynamically displays the current audio level of the channel. The higher the bar, the louder the channel's output.
 * **Mute:** Each channel can be muted. The 'M' under each channel indicates when a channel is muted.
-* **DLY and RVB:** Each channel has post-fader sends for delay and reverb. Under the master channel column is the level of the effects returns.
+* **C/F, DLY, and RVB:** Each channel has post-fader sends for chorus/flanger (`C/F`, FX2), delay (`DLY`), and reverb (`RVB`). Under the master channel column (`MB`) is the level of each effect return.
+* **LIN (Line In):** Live stereo line-in mix level (`00`-`FF`), located beneath its own VU meter below channel 1. Line-in audio is mixed into the master output after the master bus and does not have per-channel effect sends.
 
 The effect names at the left of the rows are fixed. Press <span class="minikeys">NAV</span>+<span class="minikeys">DOWN</span> on an effect row to open its Master Effects page.
 
@@ -63,11 +53,29 @@ The delay column also provides **RVB send**, which sends the delay's wet output 
 
 The delay-to-reverb send is applied before the delay **RETURN**, so the delay can feed the reverb while its own master return is zero. It defaults to zero, preserving a parallel-effects layout until routing is added.
 
+`Comp` is a stereo master bus compressor. Its controls (`00`-`FF`) are:
+
+* **Thresh:** Sets the level at which compression begins.
+* **Ratio:** Sets how strongly signal above the threshold is reduced.
+* **Attack:** Sets how quickly compression engages after peaks cross the threshold.
+* **Release:** Sets how quickly compression recovers after signal falls below the threshold.
+* **Makeup:** Sets post-compression makeup gain.
+
+`Chorus/Flg` is a stereo chorus/flanger on the `C/F` (FX2) send/return slot. Its controls are:
+
+* **Mode:** Switches between `CHO` (chorus, lush modulated delay around 15 ms) and `FLA` (flanger, tight comb delay around 3 ms).
+* **Rate:** Sets modulation speed (`00`-`FF`, from 0.05 Hz to 5.0 Hz).
+* **Depth:** Sets modulation depth (`00`-`FF`).
+* **Feedback:** Sets effect feedback (`00`-`FF`).
+* **DLY send:** Sends the wet chorus/flanger output into the delay (`00`-`FF`).
+* **RVB send:** Sends the wet chorus/flanger output into the reverb (`00`-`FF`).
+
 ## VU Meter Details
 
 The VU meters are designed to give you a clear visual representation of the audio levels. Here's a breakdown of the meter's features:
 
 *   **Dynamic Bars:** The bars move in real-time, reflecting the current audio level in dB.
+*   **Peak-Hold Markers:** Thin peak-hold markers briefly retain recent peaks so transients are easier to read on both channel and master meters.
 *   **Color-Coded Regions:**
     *   **Green:** Indicates a safe and healthy audio level.
     *   **Yellow:** Indicates that the audio level is approaching the maximum.

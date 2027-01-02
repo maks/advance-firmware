@@ -1,15 +1,4 @@
 ---
-<!--
-SPDX-License-Identifier: BSD-3-Clause AND GPL-3.0-only
-
-Copyright (c) 2026 xiphonics, inc.
-
-Inherited BSD-licensed material remains BSD-3-Clause.
-New original contributions by xiphonics, inc. are GPL-3.0-only.
-Previously granted BSD permissions are preserved. See LICENSING.md.
--->
-
-
 title: Record Screen
 template: page
 ---
@@ -45,7 +34,7 @@ You can configure the following settings on the Record screen:
 *   **Line gain:** Adjust the input gain for the line-in source.
 *   **Mic gain:** Adjust the input gain for the microphone.
 
-**Note:** The Line In jack requires a **TRS** (tip-ring-sleeve, 3-pole) plug. **TRRS** (4-pole, headset style) plugs are not supported — if your audio source has a TRRS connector, use a passive TRRS to TRS adapter.
+**Note:** The Line In jack requires a **TRS** (tip-ring-sleeve, 3-pole) plug. **TRRS** (4-pole, headset style) plugs are not supported - if your audio source has a TRRS connector, use a passive TRRS to TRS adapter.
 
 Use the <span class="minikeys">ARROW</span> keys to navigate between these settings and <span class="minikeys">EDIT</span> + <span class="minikeys">LEFT</span>/<span class="minikeys">RIGHT</span> to change their values.
 
@@ -53,13 +42,13 @@ Use the <span class="minikeys">ARROW</span> keys to navigate between these setti
 
 1.  Navigate to the Record screen.
 2.  Select your desired audio source and adjust the gain.
-3.  Press <span class="minikeys">PLAY</span> to start recording. The status indicator will turn to `[REC]`, and the timer will start.
+3.  Press <span class="minikeys">PLAY</span> to start recording. The status indicator will turn to `[REC]`, and the timer will start. Recordings stream **directly to the SD card**, so you are no longer limited by the previous 30-second RAM buffer.
 4.  When you are finished, press <span class="minikeys">PLAY</span> again to stop.
-5.  The picoTracker will save the recording as `REC01.wav` in the `/recordings` directory on your SD card.
+5.  The picoTracker finalizes the recording as `REC01.wav` in the `/recordings` directory on your SD card.
 6.  After saving, the picoTracker will automatically switch to the Sample Editor screen with the new recording loaded, ready for you to edit and use.
 
 ## Tips
 
 *   Keep an eye on the VU meter to avoid clipping (when the meter hits the red) and also to have a high enough signal. Adjust the gain accordingly for a clean recording.
-*   If you get no signal at all on the VU meter when using `Line In`, check that your cable has a TRS (3-pole) plug — TRRS (4-pole) headset plugs will not work.
+*   If you get no signal at all on the VU meter when using `Line In`, check that your cable has a TRS (3-pole) plug - TRRS (4-pole) headset plugs will not work.
 *   The recorded sample will replace any existing `REC01.wav` file in the `/recordings` directory, so be sure to rename your recordings in the Sample Editor if you want to keep them.
