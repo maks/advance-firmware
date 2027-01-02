@@ -27,6 +27,8 @@ The rightmost section of the Mixer screen displays the **Master Output** level m
 
 ## Master Effects
 
+![screen capture of master effects screen](image/master-effects-screen-small.png)
+
 Press <span class="minikeys">NAV</span>+<span class="minikeys">DOWN</span> from the Mixer to open **Master Effects**.
 
 `DLY` is a stereo delay. Its controls are:
